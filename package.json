@@ -26,7 +26,7 @@
 		"npm": ">=10.8.2"
 	},
 	"dependencies": {
-		"@riao/dbal": "^3.7.0",
+		"@riao/dbal": "^4.0.0",
 		"@riao/rest-contract": "^1.0.0",
 		"api-machine": "^2.0.2",
 		"valsan": "^3.0.0"
@@ -37,8 +37,8 @@
 	},
 	"devDependencies": {
 		"@istanbuljs/nyc-config-typescript": "^1.0.2",
-		"@riao/cli": "^3.0.1",
-		"@riao/sqlite": "^3.4.0",
+		"@riao/cli": "^4.0.1",
+		"@riao/sqlite": "^4.0.0",
 		"@types/jasmine": "^5.1.4",
 		"@types/node": "^18.19.39",
 		"@typescript-eslint/eslint-plugin": "^7.13.1",
