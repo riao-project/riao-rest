@@ -18,12 +18,12 @@ These are recommended conventions for applications using `@riao/rest`.
 
 | Operation | Endpoint class | Filename | Default path | Method |
 | --- | --- | --- | --- | --- |
-| Create | `CreateUserEndpoint` | `src/user/api/create.ts` | `/` | `POST` |
-| Get one | `GetUserEndpoint` | `src/user/api/get-one.ts` | `/:id` | `GET` |
-| List | `ListUsersEndpoint` | `src/user/api/list.ts` | `/` | `GET` |
-| Search | `SearchUsersEndpoint` | `src/user/api/search.ts` | `/search` | `POST` |
-| Update | `UpdateUserEndpoint` | `src/user/api/update.ts` | `/:id` | `PATCH` |
-| Delete | `DeleteUserEndpoint` | `src/user/api/delete.ts` | `/:id` | `DELETE` |
+| Create | `CreateUserEndpoint` | `src/users/api/create.ts` | `/` | `POST` |
+| Get one | `GetUserEndpoint` | `src/users/api/get-one.ts` | `/:id` | `GET` |
+| List | `ListUsersEndpoint` | `src/users/api/list.ts` | `/` | `GET` |
+| Search | `SearchUsersEndpoint` | `src/users/api/search.ts` | `/search` | `POST` |
+| Update | `UpdateUserEndpoint` | `src/users/api/update.ts` | `/:id` | `PATCH` |
+| Delete | `DeleteUserEndpoint` | `src/users/api/delete.ts` | `/:id` | `DELETE` |
 
 `src/users/api/create.ts`
 
@@ -98,7 +98,7 @@ export class DeleteUserEndpoint extends RiaoDeleteEndpoint<User> {
 ```ts
 import type { ApiRoute } from 'api-machine/router/base';
 import { RiaoRouter } from '@riao/rest';
-import { type User, usersRepo } from '../';
+import { type User, userRepo } from '../';
 import { CreateUserEndpoint } from './create';
 import { DeleteUserEndpoint } from './delete';
 import { GetUserEndpoint } from './get-one';
@@ -107,7 +107,7 @@ import { SearchUsersEndpoint } from './search';
 import { UpdateUserEndpoint } from './update';
 
 export class UsersRouter extends RiaoRouter<User> {
-  override repo = usersRepo;
+  override repo = userRepo;
   override path = '/users';
 
   protected override async routes(): Promise<ApiRoute[]> {
