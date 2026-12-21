@@ -143,7 +143,7 @@ This creates a fully functional REST API with the following endpoints:
 - `POST /users` - Create a user
 - `GET /users` - List all users
 - `GET /users/:id` - Get a specific user
-- `PUT /users/:id` - Update a user
+- `PATCH /users/:id` - Update a user
 - `DELETE /users/:id` - Delete a user
 
 ## Available Endpoints
@@ -294,6 +294,10 @@ class CustomCreateEndpoint extends RiaoCreateEndpoint<User> {
   }
 }
 ```
+
+## Documentation
+
+- [Naming conventions](docs/guides/naming-conventions.md) - recommended names for consumer applications
 
 ## Contributing & Development
 
