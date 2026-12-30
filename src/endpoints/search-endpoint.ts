@@ -4,6 +4,8 @@ import {
 	ApiResponse,
 	UnprocessableEntityError,
 } from 'api-machine';
+import { Router as ExpressRouter } from 'express';
+
 import { RiaoEndpoint, DatabaseRecordWithId } from './base-endpoint';
 import {
 	ArrayValSan,
@@ -39,7 +41,8 @@ import { identifier } from '@riao/dbal/expression/identifier';
 import {
 	RiaoSearchCondition,
 	RiaoAggregateColumn,
-	RiaoOrderItem,
+	RiaoOrder,
+	RiaoOrderDirection,
 } from '@riao/rest-contract';
 
 export const columnNameValidator = new ComposedValSan([
@@ -90,24 +93,18 @@ export const aggregateArrayValidator = new ArrayValSan({
 	schema: aggregateColumnValidator,
 });
 
-export const orderItemValidator = new ObjectValSan({
-	schema: {
-		column: columnNameValidator,
-		direction: new ComposedValSan(
-			[
-				new LengthValidator({ minLength: 3, maxLength: 4 }),
-				new EnumValidator({
-					allowedValues: ['ASC', 'DESC'],
-				}),
-			],
-			{ isOptional: true }
-		),
-	},
+export const columnOrderValidator = new EnumValidator<RiaoOrderDirection>({
+	allowedValues: ['ASC', 'DESC'],
+	isOptional: true,
 });
 
-export const orderArrayValidator = new ArrayValSan({
-	schema: orderItemValidator,
-});
+export const createOrderValidator = (columns: string[]) =>
+	new ObjectValSan({
+		schema: Object.fromEntries(
+			columns.map((column) => [column, columnOrderValidator])
+		),
+		isOptional: true,
+	});
 
 export const searchValidators = {
 	...listValidators,
@@ -115,7 +112,6 @@ export const searchValidators = {
 	where: whereArrayValidator.copy({ isOptional: true }),
 	aggregates: aggregateArrayValidator.copy({ isOptional: true }),
 	groupBy: columnArrayValidator.copy({ isOptional: true }),
-	order: orderArrayValidator.copy({ isOptional: true }),
 };
 
 export interface RiaoSearchColumn<T extends DatabaseRecordWithId> {
@@ -135,25 +131,11 @@ export class RiaoSearchEndpoint<
 	override bodyExample = {
 		limit: 100,
 		offset: 0,
-		order: [
-			{ column: 'name', direction: 'ASC' },
-			{ column: 'id', direction: 'ASC' },
-		],
-	};
-
-	override body = new ObjectValSan({
-		schema: {
-			limit: listValidators.limit,
-			offset: listValidators.offset,
-			orderBy: listValidators.orderBy,
-			orderDirection: listValidators.orderDirection,
-			order: searchValidators.order,
-			columns: searchValidators.columns,
-			where: searchValidators.where,
-			aggregates: searchValidators.aggregates,
-			groupBy: searchValidators.groupBy,
+		order: {
+			name: 'ASC',
+			id: 'ASC',
 		},
-	});
+	};
 
 	override responseExample = {
 		records: [{ id: 1, name: 'Example', email: 'example@example.com' }],
@@ -172,6 +154,29 @@ export class RiaoSearchEndpoint<
 		},
 	});
 
+	override async register(parentRouter: ExpressRouter, parentPath: string) {
+		await super.register(parentRouter, parentPath);
+
+		this.setQueryValsans();
+	}
+
+	protected setQueryValsans() {
+		// TODO: Resolve inherited column map
+		const columnMap = this.getColumnMap();
+
+		this.body = new ObjectValSan({
+			schema: {
+				limit: listValidators.limit,
+				offset: listValidators.offset,
+				columns: searchValidators.columns,
+				where: searchValidators.where,
+				aggregates: searchValidators.aggregates,
+				groupBy: searchValidators.groupBy,
+				order: createOrderValidator(Object.keys(columnMap)),
+			},
+		});
+	}
+
 	protected getColumnMap(): Record<string, RiaoSearchColumn<T>> {
 		return {};
 	}
@@ -181,20 +186,13 @@ export class RiaoSearchEndpoint<
 	): Promise<SelectQuery<T>> {
 		let columns = request.body['columns'] as string[] | undefined;
 		const aggregates = request.body['aggregates'] as
-			| RiaoAggregateColumn[]
-			| undefined;
+			RiaoAggregateColumn[] | undefined;
 		const where = request.body['where'] as
-			| RiaoSearchCondition[]
-			| undefined;
+			RiaoSearchCondition[] | undefined;
 		const groupBy = request.body['groupBy'] as string[] | undefined;
 		const limit = request.body['limit'] as number | undefined;
 		const offset = request.body['offset'] as number | undefined;
-		const orderBy = request.body['orderBy'] as keyof T | undefined;
-		const orderDirection = request.body['orderDirection'] as
-			| 'ASC'
-			| 'DESC'
-			| undefined;
-		const order = request.body['order'] as RiaoOrderItem[] | undefined;
+		const order = request.body['order'] as RiaoOrder | undefined;
 
 		const query: SelectQuery<T> = {
 			limit: limit || 1000,
@@ -449,30 +447,18 @@ export class RiaoSearchEndpoint<
 		}
 
 		if (Object.keys(selectColumns).length > 0) {
-			query.columns = Object.values(
-				selectColumns
-			) as SelectColumn<T>[];
+			query.columns = Object.values(selectColumns) as SelectColumn<T>[];
 		}
 
-		// Handle multiple order-by's via `order` array parameter
-		if (order !== undefined && order.length > 0) {
-			query.orderBy = {} as Partial<Record<keyof T, 'ASC' | 'DESC'>>;
+		// Order by columns
+		if (order !== undefined) {
+			query.orderBy = {};
 
-			for (const orderItem of order) {
-				const mappedColumn = joinColumn(orderItem.column);
-				const direction = orderItem.direction || 'ASC';
-
-				(query.orderBy as Record<string, 'ASC' | 'DESC'>)[
-					mappedColumn.column as string
-				] = direction;
+			for (const column in order) {
+				const mappedColumn = joinColumn(column);
+				const direction = order[column] || 'ASC';
+				query.orderBy[mappedColumn.column as keyof T] = direction;
 			}
-		}
-		else if (orderBy !== undefined && orderDirection !== undefined) {
-			// Handle legacy single orderBy + orderDirection parameters
-			const mappedColumn = joinColumn(orderBy as string);
-			query.orderBy = {
-				[mappedColumn.column as string]: orderDirection,
-			} as Partial<Record<keyof T, 'ASC' | 'DESC'>>;
 		}
 
 		if (Object.keys(joins).length > 0) {
