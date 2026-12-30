@@ -118,8 +118,7 @@ describe('SearchEndpoint (integration)', () => {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
-				orderBy: 'name',
-				orderDirection: 'ASC',
+				order: { name: 'ASC' },
 				limit: 1000,
 			}),
 		});
@@ -134,8 +133,7 @@ describe('SearchEndpoint (integration)', () => {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
-				orderBy: 'name',
-				orderDirection: 'ASC',
+				order: { name: 'ASC' },
 				offset: 2,
 				limit: 2,
 			}),
@@ -155,7 +153,7 @@ describe('SearchEndpoint (integration)', () => {
 		expect(returnedNames).toEqual(expected);
 	});
 
-	it('supports `orderBy` and `orderDirection` in POST body', async () => {
+	it('supports `order` in POST body', async () => {
 		const url = `${env.API_URL}/users/search`;
 
 		// Create two users with names that sort predictably
@@ -177,8 +175,7 @@ describe('SearchEndpoint (integration)', () => {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
-				orderBy: 'name',
-				orderDirection: 'ASC',
+				order: { name: 'ASC' },
 			}),
 		});
 
@@ -197,8 +194,7 @@ describe('SearchEndpoint (integration)', () => {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
-				orderBy: 'name',
-				orderDirection: 'DESC',
+				order: { name: 'DESC' },
 			}),
 		});
 
@@ -350,8 +346,7 @@ describe('SearchEndpoint (integration)', () => {
 					columns: ['id', 'nonexistent'],
 					limit: 5,
 					offset: 0,
-					orderBy: 'name',
-					orderDirection: 'ASC',
+					order: { name: 'ASC' },
 				}),
 			});
 
@@ -393,8 +388,7 @@ describe('SearchEndpoint (integration)', () => {
 				body: JSON.stringify({
 					limit: 1,
 					offset: 0,
-					orderBy: 'id',
-					orderDirection: 'ASC',
+					order: { id: 'ASC' },
 				}),
 			});
 
@@ -408,7 +402,7 @@ describe('SearchEndpoint (integration)', () => {
 			expect(body.records.length).toBeLessThanOrEqual(1);
 		});
 
-		it('respects orderBy and orderDirection', async () => {
+		it('respects order', async () => {
 			const url = `${env.API_URL}/users/search`;
 
 			// Create users with distinct names
@@ -431,8 +425,7 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					orderBy: 'name',
-					orderDirection: 'ASC',
+					order: { name: 'ASC' },
 					limit: 1000,
 				}),
 			});
@@ -1779,9 +1772,7 @@ describe('SearchEndpoint (integration)', () => {
 			expect(body.records.length).toEqual(body.count);
 
 			// Our user with post should be in results
-			const foundUser = body.records.find(
-				(r) => r.id === userWithPostId
-			);
+			const foundUser = body.records.find((r) => r.id === userWithPostId);
 			expect(foundUser).toBeDefined();
 		});
 
@@ -1835,7 +1826,7 @@ describe('SearchEndpoint (integration)', () => {
 			expect(found).toBeDefined();
 		});
 
-		it('respects getColumnMap() in orderBy operations', async () => {
+		it('respects getColumnMap() in order operations', async () => {
 			const url = `${env.API_URL}/users/search`;
 
 			// Create test users with distinct names for ordering
@@ -1859,8 +1850,7 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					orderBy: 'name',
-					orderDirection: 'ASC',
+					order: { name: 'ASC' },
 					limit: 1000,
 				}),
 			});
@@ -1962,9 +1952,7 @@ describe('SearchEndpoint (integration)', () => {
 			const query = await endpoint['getQuery'](request);
 
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			expect((query.columns as any)).toEqual([
-				{ column: 'id', as: 'id' },
-			]);
+			expect(query.columns as any).toEqual([{ column: 'id', as: 'id' }]);
 		});
 
 		it('selects non-join columns from empty columns array', async () => {
@@ -1988,9 +1976,7 @@ describe('SearchEndpoint (integration)', () => {
 			const query = await endpoint['getQuery'](request);
 
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			expect((query.columns as any)).toEqual([
-				{ column: 'id', as: 'id' },
-			]);
+			expect(query.columns as any).toEqual([{ column: 'id', as: 'id' }]);
 		});
 
 		it('can join tables twice with aliases', async () => {
@@ -2359,7 +2345,7 @@ describe('SearchEndpoint (integration)', () => {
 			expect(query.join?.length).toBe(1);
 		});
 
-		it('handles array join in orderBy', async () => {
+		it('handles array join in order', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
 				override getColumnMap() {
 					return {
@@ -2381,8 +2367,7 @@ describe('SearchEndpoint (integration)', () => {
 			const request = {
 				body: {
 					columns: ['post_rating'],
-					orderBy: 'post_rating',
-					orderDirection: 'DESC',
+					order: { post_rating: 'DESC' },
 					limit: 10,
 					offset: 0,
 				},
@@ -2922,7 +2907,7 @@ describe('SearchEndpoint (integration)', () => {
 			expect(findColumn(query.columns, 'name')).toBeDefined();
 		});
 
-		it('combines where, columns, and orderBy', async () => {
+		it('combines where, columns, and order', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
 				override getColumnMap() {
 					return {
@@ -2944,8 +2929,7 @@ describe('SearchEndpoint (integration)', () => {
 						},
 					],
 					columns: ['id', 'email'],
-					orderBy: 'id',
-					orderDirection: 'ASC',
+					order: { id: 'ASC' },
 					limit: 10,
 					offset: 0,
 				},
@@ -4001,55 +3985,51 @@ describe('SearchEndpoint (integration)', () => {
 		);
 
 		// eslint-disable-next-line max-len
-		it(
-			'excludes join columns when no column array is provided',
-			async () => {
-				class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-					override getColumnMap() {
-						return {
-							id: { column: 'id' },
-							name: { column: 'name' },
-							profile_name: {
-								column: 'profile.name',
-								join: {
-									table: 'profiles',
-									alias: 'profile',
-									on: {
-										'profile.user_id':
-											identifier('users.id'),
-									},
+		it('excludes join columns when no column array is provided', async () => {
+			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
+				override getColumnMap() {
+					return {
+						id: { column: 'id' },
+						name: { column: 'name' },
+						profile_name: {
+							column: 'profile.name',
+							join: {
+								table: 'profiles',
+								alias: 'profile',
+								on: {
+									'profile.user_id': identifier('users.id'),
 								},
 							},
-						};
-					}
+						},
+					};
 				}
-
-				const endpoint = new TestSearchEndpoint();
-				const request = {
-					body: {
-						limit: 10,
-						offset: 0,
-					},
-				};
-
-				const query = await endpoint['getQuery'](request);
-
-				// Should include non-join columns only
-				expect(query.columns).toBeDefined();
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				const columnList = query.columns as any[];
-				const columnNames = columnList.map((c) => c.as);
-
-				// Should have only non-join columns
-				expect(columnNames).toContain('id');
-				expect(columnNames).toContain('name');
-				expect(columnNames).not.toContain('profile_name');
-
-				// Should NOT have joins when only non-join columns are
-				// selected
-				expect(query.join).toBeUndefined();
 			}
-		);
+
+			const endpoint = new TestSearchEndpoint();
+			const request = {
+				body: {
+					limit: 10,
+					offset: 0,
+				},
+			};
+
+			const query = await endpoint['getQuery'](request);
+
+			// Should include non-join columns only
+			expect(query.columns).toBeDefined();
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			const columnList = query.columns as any[];
+			const columnNames = columnList.map((c) => c.as);
+
+			// Should have only non-join columns
+			expect(columnNames).toContain('id');
+			expect(columnNames).toContain('name');
+			expect(columnNames).not.toContain('profile_name');
+
+			// Should NOT have joins when only non-join columns are
+			// selected
+			expect(query.join).toBeUndefined();
+		});
 
 		it(
 			'excludes join columns from default selection ' +
@@ -4116,177 +4096,165 @@ describe('SearchEndpoint (integration)', () => {
 		);
 
 		// eslint-disable-next-line max-len
-		it(
-			'can retrieve joined columns when specified in column array',
-			async () => {
-				class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-					override getColumnMap() {
-						return {
-							id: { column: 'id' },
-							name: { column: 'name' },
-							profile_name: {
-								column: 'profile.name',
-								join: {
-									table: 'profiles',
-									alias: 'profile',
-									on: {
-										'profile.user_id':
-											identifier('users.id'),
-									},
+		it('can retrieve joined columns when specified in column array', async () => {
+			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
+				override getColumnMap() {
+					return {
+						id: { column: 'id' },
+						name: { column: 'name' },
+						profile_name: {
+							column: 'profile.name',
+							join: {
+								table: 'profiles',
+								alias: 'profile',
+								on: {
+									'profile.user_id': identifier('users.id'),
 								},
 							},
-						};
-					}
+						},
+					};
 				}
-
-				const endpoint = new TestSearchEndpoint();
-				const request = {
-					body: {
-						columns: ['id', 'profile_name'],
-						limit: 10,
-						offset: 0,
-					},
-				};
-
-				const query = await endpoint['getQuery'](request);
-
-				// Include both non-join and join columns when specified
-				// specified
-				expect(query.columns).toBeDefined();
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				const columnList = query.columns as any[];
-				const columnNames = columnList.map((c) => c.as);
-
-				expect(columnNames).toContain('id');
-				expect(columnNames).toContain('profile_name');
-
-				// Should have the necessary join in the query
-				expect(query.join).toBeDefined();
-				expect(query.join?.length).toBe(1);
-				expect(query.join?.[0].table).toBe('profiles');
 			}
-		);
+
+			const endpoint = new TestSearchEndpoint();
+			const request = {
+				body: {
+					columns: ['id', 'profile_name'],
+					limit: 10,
+					offset: 0,
+				},
+			};
+
+			const query = await endpoint['getQuery'](request);
+
+			// Include both non-join and join columns when specified
+			// specified
+			expect(query.columns).toBeDefined();
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			const columnList = query.columns as any[];
+			const columnNames = columnList.map((c) => c.as);
+
+			expect(columnNames).toContain('id');
+			expect(columnNames).toContain('profile_name');
+
+			// Should have the necessary join in the query
+			expect(query.join).toBeDefined();
+			expect(query.join?.length).toBe(1);
+			expect(query.join?.[0].table).toBe('profiles');
+		});
 
 		// eslint-disable-next-line max-len
-		it(
-			'can retrieve multiple joined columns when specified',
-			async () => {
-				class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-					override getColumnMap() {
-						return {
-							id: { column: 'id' },
-							name: { column: 'name' },
-							profile_bio: {
-								column: 'profile.bio',
-								join: {
-									table: 'profiles',
-									alias: 'profile',
-									on: {
-										'profile.user_id':
-											identifier('users.id'),
-									},
+		it('can retrieve multiple joined columns when specified', async () => {
+			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
+				override getColumnMap() {
+					return {
+						id: { column: 'id' },
+						name: { column: 'name' },
+						profile_bio: {
+							column: 'profile.bio',
+							join: {
+								table: 'profiles',
+								alias: 'profile',
+								on: {
+									'profile.user_id': identifier('users.id'),
 								},
 							},
-							company_name: {
-								column: 'company.name',
-								join: {
-									table: 'companies',
-									alias: 'company',
-									on: {
-										'company.id':
-											identifier('users.company_id'),
-									},
+						},
+						company_name: {
+							column: 'company.name',
+							join: {
+								table: 'companies',
+								alias: 'company',
+								on: {
+									'company.id':
+										identifier('users.company_id'),
 								},
 							},
-						};
-					}
+						},
+					};
 				}
-
-				const endpoint = new TestSearchEndpoint();
-				const request = {
-					body: {
-						columns: ['id', 'profile_bio', 'company_name'],
-						limit: 10,
-						offset: 0,
-					},
-				};
-
-				const query = await endpoint['getQuery'](request);
-
-				// Should include all specified columns
-				expect(query.columns).toBeDefined();
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				const columnList = query.columns as any[];
-				const columnNames = columnList.map((c) => c.as);
-
-				expect(columnNames).toContain('id');
-				expect(columnNames).toContain('profile_bio');
-				expect(columnNames).toContain('company_name');
-
-				// Should have both joins in the query
-				expect(query.join).toBeDefined();
-				expect(query.join?.length).toBe(2);
-
-				const tableNames = query.join?.map((j) => j.table) || [];
-				expect(tableNames).toContain('profiles');
-				expect(tableNames).toContain('companies');
 			}
-		);
+
+			const endpoint = new TestSearchEndpoint();
+			const request = {
+				body: {
+					columns: ['id', 'profile_bio', 'company_name'],
+					limit: 10,
+					offset: 0,
+				},
+			};
+
+			const query = await endpoint['getQuery'](request);
+
+			// Should include all specified columns
+			expect(query.columns).toBeDefined();
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			const columnList = query.columns as any[];
+			const columnNames = columnList.map((c) => c.as);
+
+			expect(columnNames).toContain('id');
+			expect(columnNames).toContain('profile_bio');
+			expect(columnNames).toContain('company_name');
+
+			// Should have both joins in the query
+			expect(query.join).toBeDefined();
+			expect(query.join?.length).toBe(2);
+
+			const tableNames = query.join?.map((j) => j.table) || [];
+			expect(tableNames).toContain('profiles');
+			expect(tableNames).toContain('companies');
+		});
 
 		// eslint-disable-next-line max-len
-		it(
-			'handles mix of join and non-join columns when specified',
-			async () => {
-				class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-					override getColumnMap() {
-						return {
-							id: { column: 'id' },
-							name: { column: 'name' },
-							email: { column: 'email' },
-							profile_name: {
-								column: 'profile.name',
-								join: {
-									table: 'profiles',
-									alias: 'profile',
-									on: {
-										'profile.user_id':
-											identifier('users.id'),
-									},
+		it('handles mix of join and non-join columns when specified', async () => {
+			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
+				override getColumnMap() {
+					return {
+						id: { column: 'id' },
+						name: { column: 'name' },
+						email: { column: 'email' },
+						profile_name: {
+							column: 'profile.name',
+							join: {
+								table: 'profiles',
+								alias: 'profile',
+								on: {
+									'profile.user_id': identifier('users.id'),
 								},
 							},
-						};
-					}
+						},
+					};
 				}
-
-				const endpoint = new TestSearchEndpoint();
-				const request = {
-					body: {
-						columns: ['name', 'email', 'profile_name'],
-						limit: 10,
-						offset: 0,
-					},
-				};
-
-				const query = await endpoint['getQuery'](request);
-
-				// Include all specified columns
-				// non-join)
-				expect(query.columns).toBeDefined();
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				const columnList = query.columns as any[];
-				const columnNames = columnList.map((c) => c.as);
-
-				expect(columnNames).toContain('name');
-				expect(columnNames).toContain('email');
-				expect(columnNames).toContain('profile_name');
-				expect(columnNames).not.toContain('id');
-
-				// Join exists if join column was specified
-				expect(query.join).toBeDefined();
-				expect(query.join?.length).toBe(1);
-				expect(query.join?.[0].table).toBe('profiles');
 			}
-		);
+
+			const endpoint = new TestSearchEndpoint();
+			const request = {
+				body: {
+					columns: ['name', 'email', 'profile_name'],
+					limit: 10,
+					offset: 0,
+				},
+			};
+
+			const query = await endpoint['getQuery'](request);
+
+			// Include all specified columns
+			// non-join)
+			expect(query.columns).toBeDefined();
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			const columnList = query.columns as any[];
+			const columnNames = columnList.map((c) => c.as);
+
+			expect(columnNames).toContain('name');
+			expect(columnNames).toContain('email');
+			expect(columnNames).toContain('profile_name');
+			expect(columnNames).not.toContain('id');
+
+			// Join exists if join column was specified
+			expect(query.join).toBeDefined();
+			expect(query.join?.length).toBe(1);
+			expect(query.join?.[0].table).toBe('profiles');
+		});
 	});
 
 	describe('order parameter (multiple order-by)', () => {
@@ -4298,43 +4266,7 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					order: [
-						{
-							column: 'name',
-							direction: 'ASC',
-						},
-					],
-				}),
-			});
-
-			expect(response.status).toBe(200);
-
-			const body = (await response.json()) as {
-				records: User[];
-				count: number;
-			};
-			expect(Array.isArray(body.records)).toBeTrue();
-			expect(body.records.length).toBeGreaterThan(0);
-		});
-
-		it('accepts `order` array with multiple items', async () => {
-			const url = `${env.API_URL}/users/search`;
-
-			const response = await fetch(url, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					order: [
-						{
-							column: 'name',
-							direction: 'ASC',
-						},
-						{
-							column: 'email',
-							direction: 'DESC',
-						},
-					],
-					limit: 100,
+					order: { name: 'ASC' },
 				}),
 			});
 
@@ -4371,12 +4303,7 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					order: [
-						{
-							column: 'name',
-							// direction not specified, should default to ASC
-						},
-					],
+					order: { name: null },
 					where: [
 						{
 							column: 'name',
@@ -4440,12 +4367,7 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					order: [
-						{
-							column: 'name',
-							direction: 'ASC',
-						},
-					],
+					order: { name: 'ASC' },
 					limit: 1000,
 				}),
 			});
@@ -4490,12 +4412,7 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					order: [
-						{
-							column: 'name',
-							direction: 'DESC',
-						},
-					],
+					order: { name: 'DESC' },
 					limit: 1000,
 				}),
 			});
@@ -4545,16 +4462,10 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					order: [
-						{
-							column: 'name',
-							direction: 'ASC',
-						},
-						{
-							column: 'email',
-							direction: 'ASC',
-						},
-					],
+					order: {
+						name: 'ASC',
+						email: 'ASC',
+					},
 					limit: 1000,
 				}),
 			});
@@ -4591,19 +4502,28 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					order: [
-						{
-							column: 'nonexistent',
-							direction: 'ASC',
-						},
-					],
+					order: {
+						nonexistant: 'ASC',
+					},
 				}),
 			});
 
 			// Should fail for security - column not in columnMap
 			expect(response.status).toBe(422);
-			const body = (await response.json()) as { message?: string };
-			expect(body.message).toContain('not a valid selectable column');
+			const body = (await response.json()) as {
+				message?: string;
+				// eslint-disable-next-line @typescript-eslint/no-explicit-any
+				options: { details: Array<any> };
+			};
+			expect(body.message).toEqual('Validation failed');
+			expect(body.options.details).toEqual([
+				{
+					field: 'order.nonexistant',
+					path: ['order', 'nonexistant'],
+					code: 'unexpected_field',
+					message: 'Unexpected field',
+				},
+			]);
 		});
 
 		it('rejects `order` with invalid direction', async () => {
@@ -4613,12 +4533,7 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					order: [
-						{
-							column: 'name',
-							direction: 'INVALID',
-						},
-					],
+					order: { name: 'INVALID' },
 				}),
 			});
 
@@ -4633,12 +4548,7 @@ describe('SearchEndpoint (integration)', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					order: [
-						{
-							column: 'id; DROP TABLE users;',
-							direction: 'ASC',
-						},
-					],
+					order: { 'id; DROP TABLE users;': 'ASC' },
 				}),
 			});
 
@@ -4646,14 +4556,14 @@ describe('SearchEndpoint (integration)', () => {
 			expect(response.status).toBe(422);
 		});
 
-		it('accepts empty `order` array', async () => {
+		it('accepts empty `order`', async () => {
 			const url = `${env.API_URL}/users/search`;
 
 			const response = await fetch(url, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					order: [],
+					order: {},
 				}),
 			});
 
@@ -4664,107 +4574,6 @@ describe('SearchEndpoint (integration)', () => {
 				count: number;
 			};
 			expect(Array.isArray(body.records)).toBeTrue();
-		});
-
-		// eslint-disable-next-line max-len
-		it('order takes precedence over orderBy and orderDirection', async () => {
-			const url = `${env.API_URL}/users/search`;
-
-			// Create users with distinct names
-			const timestamp = Date.now();
-			const user1 = await repo.insertOne({
-				record: {
-					name: `ZZZ Precedence ${timestamp}`,
-					email: `zzzprec+${timestamp}@example.com`,
-				},
-			});
-			const user2 = await repo.insertOne({
-				record: {
-					name: `AAA Precedence ${timestamp}`,
-					email: `aaaprec+${timestamp}@example.com`,
-				},
-			});
-
-			// Pass both order and orderBy/orderDirection, order should win
-			const response = await fetch(url, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					order: [
-						{
-							column: 'name',
-							direction: 'DESC', // order says DESC
-						},
-					],
-					orderBy: 'name',
-					// eslint-disable-next-line max-len
-					orderDirection: 'ASC', // orderBy says ASC (should be ignored)
-					limit: 1000,
-				}),
-			});
-
-			expect(response.status).toBe(200);
-
-			const body = (await response.json()) as {
-				records: User[];
-				count: number;
-			};
-
-			// Find our test records
-			const aaa = body.records.findIndex((u) => u.id === user2?.id);
-			const zzz = body.records.findIndex((u) => u.id === user1?.id);
-
-			// ZZZ should come before AAA (DESC order wins)
-			if (aaa !== -1 && zzz !== -1) {
-				expect(zzz).toBeLessThan(aaa);
-			}
-		});
-
-		// eslint-disable-next-line max-len
-		it('backward compatibility: orderBy and orderDirection still work', async () => {
-			const url = `${env.API_URL}/users/search`;
-
-			// Create users with distinct names
-			const timestamp = Date.now();
-			const user1 = await repo.insertOne({
-				record: {
-					name: `ZZZ Legacy ${timestamp}`,
-					email: `zzzlegacy+${timestamp}@example.com`,
-				},
-			});
-			const user2 = await repo.insertOne({
-				record: {
-					name: `AAA Legacy ${timestamp}`,
-					email: `aaalegacy+${timestamp}@example.com`,
-				},
-			});
-
-			// Use old-style orderBy/orderDirection (without order parameter)
-			const response = await fetch(url, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					orderBy: 'name',
-					orderDirection: 'ASC',
-					limit: 1000,
-				}),
-			});
-
-			expect(response.status).toBe(200);
-
-			const body = (await response.json()) as {
-				records: User[];
-				count: number;
-			};
-
-			// Find our test records
-			const aaa = body.records.findIndex((u) => u.id === user2?.id);
-			const zzz = body.records.findIndex((u) => u.id === user1?.id);
-
-			// AAA should come before ZZZ in ascending order
-			if (aaa !== -1 && zzz !== -1) {
-				expect(aaa).toBeLessThan(zzz);
-			}
 		});
 	});
 });

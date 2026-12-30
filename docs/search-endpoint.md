@@ -60,24 +60,16 @@ The search endpoint accepts POST requests with the following structure:
 		}
 	],
 	"groupBy": ["email"],
-	"order": [
-		{
-			"column": "name",
-			"direction": "ASC"
-		},
-		{
-			"column": "email",
-			"direction": "DESC"
-		}
-	],
+	"order": {
+		"name": "ASC",
+		"email": "DESC"
+	},
 	"limit": 50,
 	"offset": 0
 }
 ```
 
 All parameters are optional. If not provided, defaults will be applied.
-
-**Note:** You can use either the `order` parameter (for multiple columns) or the legacy `orderBy`/`orderDirection` parameters (for single column). If both are provided, `order` takes precedence.
 
 ## Columns Parameter
 
@@ -353,111 +345,26 @@ When grouping, you typically want to include the groupBy columns in your results
 
 ## Ordering Parameter
 
-Control the sort order of results using either the `order` parameter for multiple sort columns, or the legacy `orderBy` and `orderDirection` parameters for single-column sorting.
+Control the sort order of results using either the `order` parameter for multiple sort columns.
 
-### Multiple Order-By (Recommended)
+### Order
 
 Use the `order` parameter to sort by multiple columns with different directions.
 
-**Type:** `RiaoOrderItem[]`
-
-Each order item has:
-- `column` (string, required): Column to sort by
-- `direction` ('ASC' | 'DESC', optional): Sort direction. Defaults to 'ASC' if not specified
+**Type:** `RiaoOrder`
 
 #### Example: Sort by Multiple Columns
 
 ```json
 {
-	"order": [
-		{
-			"column": "status",
-			"direction": "ASC"
-		},
-		{
-			"column": "createdAt",
-			"direction": "DESC"
-		}
-	]
+	"order": {
+		"status": "ASC",
+		"createdAt": "DESC"
+	}
 }
 ```
 
 This returns results sorted first by status (ascending), then by creation date (descending) within each status group.
-
-#### Example: Three-Column Sort
-
-```json
-{
-	"order": [
-		{
-			"column": "department",
-			"direction": "ASC"
-		},
-		{
-			"column": "salary",
-			"direction": "DESC"
-		},
-		{
-			"column": "name",
-			"direction": "ASC"
-		}
-	]
-}
-```
-
-This returns results sorted by department, then by salary (highest first), then by name alphabetically.
-
-#### Example: Default Direction
-
-```json
-{
-	"order": [
-		{
-			"column": "priority"
-		},
-		{
-			"column": "name",
-			"direction": "DESC"
-		}
-	]
-}
-```
-
-The priority column defaults to 'ASC' since direction is not specified.
-
-### Legacy Single Column Ordering
-
-For backward compatibility, you can still use `orderBy` and `orderDirection` for single-column sorting.
-
-**Types:**
-- `orderBy` (keyof T, optional): Column to sort by
-- `orderDirection` ('ASC' | 'DESC', optional): Sort direction, must be used with orderBy
-
-#### Example
-
-```json
-{
-	"orderBy": "createdAt",
-	"orderDirection": "DESC"
-}
-```
-
-Sort by creation date in descending order (newest first).
-
-```json
-{
-	"orderBy": "name",
-	"orderDirection": "ASC"
-}
-```
-
-Sort by name alphabetically.
-
-**Note:** Both `orderBy` and `orderDirection` must be provided for sorting to work. If only one is provided, sorting is ignored.
-
-### Precedence
-
-If both `order` and `orderBy`/`orderDirection` are provided, `order` takes precedence and `orderBy`/`orderDirection` are ignored.
 
 ## Pagination
 
@@ -648,8 +555,7 @@ class CommentSearchEndpoint extends RiaoSearchEndpoint<Comment> {
 			"value": "author@example.com"
 		}
 	],
-	"orderBy": "id",
-	"orderDirection": "DESC",
+	"order": { "id": "ASC" },
 	"limit": 25
 }
 ```
@@ -702,8 +608,7 @@ Find all active users with gmail addresses, sorted by name:
 			"value": "%@gmail.com"
 		}
 	],
-	"orderBy": "name",
-	"orderDirection": "ASC",
+	"order": { "name": "ASC" },
 	"limit": 50
 }
 ```
@@ -804,8 +709,7 @@ Advanced search with filters, aggregates, and sorting:
 			"alias": "total_value"
 		}
 	],
-	"orderBy": "category",
-	"orderDirection": "ASC",
+	"order": { "category": "ASC" },
 	"limit": 100
 }
 ```
@@ -830,8 +734,7 @@ Find products in price range with specific categories:
 			"value": "electronics,books,clothing"
 		}
 	],
-	"orderBy": "price",
-	"orderDirection": "ASC",
+	"order": { "price": "ASC" },
 	"limit": 30
 }
 ```
@@ -843,20 +746,11 @@ Sort users by multiple criteria - status first, then by join date (newest first)
 ```json
 {
 	"columns": ["id", "name", "email", "status", "joinedDate"],
-	"order": [
-		{
-			"column": "status",
-			"direction": "ASC"
-		},
-		{
-			"column": "joinedDate",
-			"direction": "DESC"
-		},
-		{
-			"column": "name",
-			"direction": "ASC"
-		}
-	],
+	"order": {
+		"status": "ASC",
+		"joinedDate": "DESC",
+		"name": "ASC"
+	},
 	"limit": 50
 }
 ```

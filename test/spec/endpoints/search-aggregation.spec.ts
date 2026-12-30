@@ -304,8 +304,11 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 			.withContext('response status should be 200')
 			.toBe(200);
 
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const body = (await response.json()) as { records: any[]; count: number };
+		const body = (await response.json()) as {
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			records: any[];
+			count: number;
+		};
 
 		expect(Array.isArray(body.records))
 			.withContext('body.records should be an array')
@@ -1469,7 +1472,7 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 		);
 	});
 
-	it('handles search with joined column and orderBy', async () => {
+	it('handles search with joined column and order', async () => {
 		// Use unique identifier for this test
 		const testId = Date.now().toString();
 
@@ -1514,7 +1517,7 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 
 		const url = `${env.API_URL}/posts/search`;
 
-		// Query with joined column in where and orderBy without join
+		// Query with joined column in where and order without join
 		const response = await fetch(url, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -1527,8 +1530,7 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 						value: user['id'] as string,
 					},
 				],
-				orderBy: 'id',
-				orderDirection: 'DESC',
+				order: { id: 'DESC' },
 				limit: 100,
 			}),
 		});
@@ -1562,7 +1564,7 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 
 	it(
 		'handles search with joined column in WHERE and ' +
-			'orderBy causes ambiguous column error to be fixed',
+			'order causes ambiguous column error to be fixed',
 		async () => {
 			// Use unique identifier for this test
 			const testId = Date.now().toString();
@@ -1599,7 +1601,7 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 
 			const url = `${env.API_URL}/posts/search`;
 
-			// First test: basic query with orderBy
+			// First test: basic query with order
 			// (this should work - no joins in WHERE)
 			const response1 = await fetch(url, {
 				method: 'POST',
@@ -1613,8 +1615,7 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 							value: user['id'] as string,
 						},
 					],
-					orderBy: 'id',
-					orderDirection: 'DESC',
+					order: { id: 'DESC' },
 					limit: 100,
 				}),
 			});
@@ -1631,7 +1632,7 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 
 			// Second test: This matches the exact error from the issue:
 			// Include user_name in columns, use WHERE with user_name equality,
-			// and orderBy with id
+			// and order with id
 			// This previously failed with "ambiguous column name: id"
 			const response2 = await fetch(url, {
 				method: 'POST',
@@ -1645,8 +1646,7 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 							value: 'Charlie Brown',
 						},
 					],
-					orderBy: 'id',
-					orderDirection: 'DESC',
+					order: { id: 'DESC' },
 					limit: 100,
 				}),
 			});
@@ -1655,7 +1655,7 @@ describe('SearchEndpoint complex aggregation scenarios', () => {
 			// "ambiguous column name: id"
 			expect(response2.status)
 				.withContext(
-					'query with joined column WHERE and orderBy ' +
+					'query with joined column WHERE and order ' +
 						'should not fail with ambiguous column error'
 				)
 				.toBe(200);
