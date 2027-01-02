@@ -29,9 +29,29 @@ export class RestQueryBuilder<T extends DatabaseRecordWithId> {
 		this.restQuery = options.restQuery;
 
 		this.columnMap = this.restQuery.mapColumns();
-		// TODO: Investigate copying defaultQuery() to avoid
-		// 	shared mutable state.
-		this.query = this.restQuery.defaultQuery();
+		const defaults = this.restQuery.defaultQuery();
+		this.query = { ...defaults };
+
+		// Copy defaults
+		if (Array.isArray(defaults.where)) {
+			this.query.where = [...defaults.where];
+		}
+
+		if (defaults.orderBy) {
+			this.query.orderBy = { ...defaults.orderBy };
+		}
+
+		if (defaults.groupBy) {
+			this.query.groupBy = [...defaults.groupBy];
+		}
+
+		if (defaults.columns) {
+			this.query.columns = [...defaults.columns];
+		}
+
+		if (defaults.join) {
+			this.query.join = [...defaults.join];
+		}
 	}
 
 	/**
@@ -242,4 +262,3 @@ export class RestQueryBuilder<T extends DatabaseRecordWithId> {
 		}
 	}
 }
-

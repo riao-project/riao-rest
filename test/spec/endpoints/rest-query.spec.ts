@@ -1,5 +1,7 @@
 import 'jasmine';
-import { and, DatabaseQueryBuilder, gt, SelectQuery } from '@riao/dbal';
+import {
+	and, DatabaseQueryBuilder, gt, SelectQuery, Subquery,
+} from '@riao/dbal';
 // eslint-disable-next-line max-len
 import type { KeyValExpression } from '@riao/dbal/expression/key-val-expression';
 import { identifier } from '@riao/dbal/expression/identifier';
@@ -487,6 +489,67 @@ describe('RestQueryBuilder', () => {
 		await result.build({ limit: 12, offset: 0 });
 		expect(result.getQuery().limit).toBe(12);
 		expect(result.getQuery().offset).toBe(0);
+	});
+
+	it('isolates shared default containers across builders', async () => {
+		const expression = new Subquery({ table: 'nested', columns: ['id'] });
+		const defaults: SelectQuery<Record> = {
+			limit: 1000,
+			offset: 0,
+			where: [expression],
+			orderBy: { id: 'ASC' },
+			groupBy: ['id'],
+			columns: ['id'],
+			join: [{ table: 'configured' }],
+		};
+		class SharedQuery extends ResourceQuery {
+			override defaultQuery() {
+				return defaults;
+			}
+		}
+		const restQuery = new SharedQuery();
+		const first = new RestSearchQueryBuilder({ restQuery });
+		const second = new RestSearchQueryBuilder({ restQuery });
+
+		await first.build({ limit: 5, offset: 2, order: { name: 'DESC' } });
+		first.appendCondition({ name: 'first' });
+		await first.buildSearch({
+			where: undefined,
+			groupBy: ['name'],
+			aggregates: [{ column: 'id', function: 'count', alias: 'n' }],
+		});
+		const firstQuery = first.getQuery();
+
+		await second.build({});
+		const secondQuery = second.getQuery();
+		expect(secondQuery).not.toBe(firstQuery);
+		expect(secondQuery).not.toBe(defaults);
+		expect<unknown>(secondQuery.where).not.toBe(defaults.where);
+		expect<unknown>(secondQuery.where).not.toBe(firstQuery.where);
+		expect(secondQuery.orderBy).not.toBe(defaults.orderBy);
+		expect(secondQuery.groupBy).not.toBe(defaults.groupBy);
+		expect(secondQuery.columns).not.toBe(defaults.columns);
+		expect(secondQuery.join).not.toBe(defaults.join);
+		expect(conditions(secondQuery)[0]).toBe(expression);
+		expect(conditions(secondQuery)[0] instanceof Subquery).toBeTrue();
+		expect(secondQuery.limit).toBe(1000);
+		expect(secondQuery.offset).toBe(0);
+		expect(secondQuery.orderBy).toEqual({ id: 'ASC' });
+		expect(secondQuery.groupBy).toEqual(['id']);
+		expect(secondQuery.join?.map((join) => join.table))
+			.toEqual(['configured']);
+		expect(firstQuery.limit).toBe(5);
+		expect(firstQuery.offset).toBe(2);
+		expect(firstQuery.orderBy).toEqual({ id: 'ASC', name: 'DESC' });
+		expect(firstQuery.groupBy).toEqual(['id', 'name']);
+		expect(defaults.limit).toBe(1000);
+		expect(defaults.offset).toBe(0);
+		expect<unknown>(defaults.where).toEqual([expression]);
+		expect(defaults.orderBy).toEqual({ id: 'ASC' });
+		expect(defaults.groupBy).toEqual(['id']);
+		expect(defaults.columns).toEqual(['id']);
+		expect(defaults.join?.map((join) => join.table))
+			.toEqual(['configured']);
 	});
 
 	it('merges joins with mapped definitions taking precedence', async () => {

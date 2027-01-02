@@ -1,5 +1,5 @@
 import 'jasmine';
-import { ColumnType, like, QueryRepository } from '@riao/dbal';
+import { ColumnType, like, QueryRepository, SelectQuery } from '@riao/dbal';
 import { BigIntKeyColumn } from '@riao/dbal/column-pack';
 import { RestServer } from 'api-machine';
 import { maindb } from '../../../database/main';
@@ -18,6 +18,11 @@ interface FixtureRecord {
 }
 
 let fixtureRepo: QueryRepository<FixtureRecord>;
+const fixtureDefaults: SelectQuery<FixtureRecord> = {
+	limit: 1000,
+	offset: 0,
+	where: [],
+};
 
 class FixtureQuery extends RestQuery<FixtureRecord> {
 	override mapColumns() {
@@ -25,6 +30,10 @@ class FixtureQuery extends RestQuery<FixtureRecord> {
 			id: { column: 'id' },
 			publicName: { column: 'name' },
 		};
+	}
+
+	override defaultQuery() {
+		return fixtureDefaults;
 	}
 
 	override async baseWhere() {
@@ -151,6 +160,28 @@ describe('Router-level RestQuery over HTTP', () => {
 		const hidden = await fetch(`${url}/103`);
 
 		expect(hidden.status).toBe(404);
+	});
+
+	it('GetOne and GetList limits do not alter later requests', async () => {
+		const one = await fetch(`${url}/101`);
+		expect(one.status).toBe(200);
+
+		const afterOne = await fetch(url);
+		expect(afterOne.status).toBe(200);
+		expect((await afterOne.json() as unknown[]).length).toBe(2);
+
+		const limited = await fetch(
+			`${url}?limit=1&orderBy=publicName&orderDirection=DESC`
+		);
+		expect(limited.status).toBe(200);
+		expect((await limited.json() as unknown[]).length).toBe(1);
+
+		const afterLimit = await fetch(url);
+		expect(afterLimit.status).toBe(200);
+		expect((await afterLimit.json() as unknown[]).length).toBe(2);
+		expect(fixtureDefaults.limit).toBe(1000);
+		expect<unknown>(fixtureDefaults.where).toEqual([]);
+		expect(fixtureDefaults.orderBy).toBeUndefined();
 	});
 
 	it('Search resolves mapped keys and hides the unmapped field', async () => {
