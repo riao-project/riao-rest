@@ -26,10 +26,13 @@ import {
 	SearchCommentsEndpoint,
 	postsRepo,
 	commentsRepo,
+	PostsRestQuery,
+	CommentsRestQuery,
 	Post,
 	Comment,
 } from '../../test/spec/endpoints/search-aggregation.endpoints';
 import { Join } from '@riao/dbal';
+import { RestQuery } from '../../src';
 
 export interface User {
 	id: string;
@@ -57,6 +60,16 @@ const nameValidator = new ComposedValSan([
 	new TrimSanitizer(),
 	new LengthValidator({ minLength: 1, maxLength: 100 }),
 ]);
+
+class UsersRestQuery extends RestQuery<User> {
+	mapColumns() {
+		return {
+			id: { column: 'users.id' },
+			name: { column: 'users.name' },
+			email: { column: 'users.email' },
+		};
+	}
+}
 
 class CreateUserEndpoint extends RiaoCreateEndpoint<User> {
 	override description = 'Create a new user';
@@ -95,35 +108,27 @@ class CreateUserEndpoint extends RiaoCreateEndpoint<User> {
 
 class ListUsersEndpoint extends RiaoGetListEndpoint<User> {}
 
-class SearchUsersEndpoint extends RiaoSearchEndpoint<User> {
-	override getColumnMap() {
-		return {
-			id: { column: 'id' },
-			name: { column: 'name' },
-			email: { column: 'email' },
-		};
-	}
-}
+class SearchUsersEndpoint extends RiaoSearchEndpoint<User> {}
 
 class SearchUsersWithPostsEndpoint extends RiaoSearchEndpoint<User> {
-	override getColumnMap() {
-		return {
-			id: { column: 'users.id' },
-			name: { column: 'users.name' },
-			email: { column: 'users.email' },
-			// Post title joined column
-			post_title: {
-				column: 'posts.title',
-				join: <Join>{
-					table: 'posts',
-					type: 'LEFT',
-					on: {
-						'posts.user_id': identifier('users.id'),
+	override restQuery = class extends UsersRestQuery {
+		override mapColumns() {
+			return {
+				...super.mapColumns(),
+				// Post title joined column
+				post_title: {
+					column: 'posts.title',
+					join: <Join>{
+						table: 'posts',
+						type: 'LEFT',
+						on: {
+							'posts.user_id': identifier('users.id'),
+						},
 					},
 				},
-			},
-		};
-	}
+			};
+		}
+	};
 }
 
 class GetUserEndpoint extends RiaoGetOneEndpoint<User> {
@@ -177,6 +182,7 @@ class DeleteUserEndpoint extends RiaoDeleteEndpoint<User> {
 class UsersRouter extends RiaoRouter<User> {
 	override repo = repo;
 	override path = '/users';
+	override restQuery = UsersRestQuery;
 
 	protected override async routes(): Promise<ApiRoute[]> {
 		return [
@@ -193,6 +199,7 @@ class UsersRouter extends RiaoRouter<User> {
 export class PostsRouter extends RiaoRouter<Post> {
 	override repo = postsRepo;
 	override path = '/posts';
+	override restQuery = PostsRestQuery;
 
 	protected override async routes(): Promise<ApiRoute[]> {
 		return [ListPostsEndpoint, SearchPostsEndpoint];
@@ -202,6 +209,7 @@ export class PostsRouter extends RiaoRouter<Post> {
 export class CommentsRouter extends RiaoRouter<Comment> {
 	override repo = commentsRepo;
 	override path = '/comments';
+	override restQuery = CommentsRestQuery;
 
 	protected override async routes(): Promise<ApiRoute[]> {
 		return [ListCommentsEndpoint, SearchCommentsEndpoint];

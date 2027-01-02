@@ -1,12 +1,7 @@
-import {
-	ApiNextFunction,
-	ApiRequest,
-	ApiResponse,
-	UnprocessableEntityError,
-} from 'api-machine';
+import { ApiNextFunction, ApiRequest, ApiResponse } from 'api-machine';
 import { Router as ExpressRouter } from 'express';
 
-import { RiaoEndpoint, DatabaseRecordWithId } from './base-endpoint';
+import { DatabaseRecordWithId } from './base-endpoint';
 import {
 	ArrayValSan,
 	ComposedValSan,
@@ -17,26 +12,9 @@ import {
 	StringToNumberValSan,
 } from 'valsan';
 
-import {
-	and,
-	between,
-	DatabaseFunctions,
-	Expression,
-	gt,
-	gte,
-	inArray,
-	Join,
-	like,
-	lt,
-	lte,
-	SelectColumn,
-	SelectQuery,
-} from '@riao/dbal';
+import { SelectQuery } from '@riao/dbal';
 import { listValidators } from './get-list-endpoint';
 import { EndpointMethod } from 'api-machine/router/endpoint';
-import { KeyValExpression } from '@riao/dbal/expression/key-val-expression';
-import { DatabaseFunctionToken } from '@riao/dbal/functions/function-token';
-import { identifier } from '@riao/dbal/expression/identifier';
 
 import {
 	RiaoSearchCondition,
@@ -44,6 +22,8 @@ import {
 	RiaoOrder,
 	RiaoOrderDirection,
 } from '@riao/rest-contract';
+import { RiaoQueryEndpoint } from './base-query-endpoint';
+import { RestSearchQueryBuilder } from '../query';
 
 export const columnNameValidator = new ComposedValSan([
 	new LengthValidator({ minLength: 1, maxLength: 255 }),
@@ -114,19 +94,14 @@ export const searchValidators = {
 	groupBy: columnArrayValidator.copy({ isOptional: true }),
 };
 
-export interface RiaoSearchColumn<T extends DatabaseRecordWithId> {
-	column: SelectColumn<T> | string;
-	// Supports both single joins and arrays of joins for complex
-	// multi-table relations
-	join?: Join | Join[];
-}
-
 export class RiaoSearchEndpoint<
 	T extends DatabaseRecordWithId,
-> extends RiaoEndpoint<T> {
+> extends RiaoQueryEndpoint<T> {
 	override path = '/search';
 	override method = EndpointMethod.POST;
 	override statusCode: number = 200;
+
+	override restQueryBuilder = RestSearchQueryBuilder;
 
 	override bodyExample = {
 		limit: 100,
@@ -161,8 +136,7 @@ export class RiaoSearchEndpoint<
 	}
 
 	protected setQueryValsans() {
-		// TODO: Resolve inherited column map
-		const columnMap = this.getColumnMap();
+		const columnMap = this.restQueryInstance.mapColumns();
 
 		this.body = new ObjectValSan({
 			schema: {
@@ -177,14 +151,10 @@ export class RiaoSearchEndpoint<
 		});
 	}
 
-	protected getColumnMap(): Record<string, RiaoSearchColumn<T>> {
-		return {};
-	}
-
 	protected async getQuery(
 		request: Pick<ApiRequest, 'body'>
 	): Promise<SelectQuery<T>> {
-		let columns = request.body['columns'] as string[] | undefined;
+		const columns = request.body['columns'] as string[] | undefined;
 		const aggregates = request.body['aggregates'] as
 			RiaoAggregateColumn[] | undefined;
 		const where = request.body['where'] as
@@ -194,283 +164,23 @@ export class RiaoSearchEndpoint<
 		const offset = request.body['offset'] as number | undefined;
 		const order = request.body['order'] as RiaoOrder | undefined;
 
-		const query: SelectQuery<T> = {
-			limit: limit || 1000,
-			offset: offset || 0,
-		};
+		const restQueryBuilder = new this.restQueryBuilder({
+			restQuery: this.restQueryInstance,
+		});
+		await restQueryBuilder.build({
+			columns,
+			limit,
+			offset,
+			order,
+		});
 
-		const columnMap = this.getColumnMap();
+		await restQueryBuilder.buildSearch({
+			where,
+			groupBy,
+			aggregates,
+		});
 
-		const joins: Record<string, Join> = {};
-		function joinColumn(column: string): RiaoSearchColumn<T> {
-			const mappedColumn = columnMap[column];
-
-			if (!mappedColumn) {
-				throw new UnprocessableEntityError(
-					`Column "${column}" is not a valid selectable column.`
-				);
-			}
-
-			if (mappedColumn.join) {
-				// Handle both single join and array of joins
-				const joinList = Array.isArray(mappedColumn.join)
-					? mappedColumn.join
-					: [mappedColumn.join];
-
-				for (const join of joinList) {
-					joins[join.alias || join.table] = join;
-				}
-			}
-
-			return mappedColumn;
-		}
-
-		if (where !== undefined && where.length > 0) {
-			if (!columns) {
-				columns = [];
-			}
-
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			query.where = [] as KeyValExpression<any>[];
-
-			for (const condition of where) {
-				const mappedColumn = joinColumn(condition.column);
-
-				if (query.where.length) {
-					query.where.push(and);
-				}
-
-				if (typeof mappedColumn.column !== 'string') {
-					throw new UnprocessableEntityError(
-						`Column "${condition.column}" is not a valid ` +
-							'filterable column.'
-					);
-				}
-
-				if (condition.operator === '<') {
-					query.where.push(<KeyValExpression<T>>{
-						[mappedColumn.column]: lt(condition.value),
-					});
-				}
-				else if (condition.operator === '<=') {
-					query.where.push(<KeyValExpression<T>>{
-						[mappedColumn.column]: lte(condition.value),
-					});
-				}
-				else if (condition.operator === '=') {
-					query.where.push(<KeyValExpression<T>>{
-						[mappedColumn.column]: condition.value,
-					});
-				}
-				else if (condition.operator === '>') {
-					query.where.push(<KeyValExpression<T>>{
-						[mappedColumn.column]: gt(condition.value),
-					});
-				}
-				else if (condition.operator === '>=') {
-					query.where.push(<KeyValExpression<T>>{
-						[mappedColumn.column]: gte(condition.value),
-					});
-				}
-				else if (condition.operator === 'LIKE') {
-					query.where.push(<KeyValExpression<T>>{
-						[mappedColumn.column]: like(condition.value as string),
-					});
-				}
-				else if (condition.operator === 'INARRAY') {
-					// Parse comma-separated values or array of values
-					const values = Array.isArray(condition.value)
-						? condition.value
-						: String(condition.value)
-							.split(',')
-							.map((v) => v.trim());
-
-					query.where.push(<KeyValExpression<T>>{
-						[mappedColumn.column]: inArray(values),
-					});
-				}
-				else if (condition.operator === 'BETWEEN') {
-					if (
-						condition.minValue === undefined ||
-						condition.maxValue === undefined
-					) {
-						throw new UnprocessableEntityError(
-							'BETWEEN operator requires both minValue and ' +
-								`maxValue for column "${condition.column}".`
-						);
-					}
-
-					query.where.push(<KeyValExpression<T>>{
-						[mappedColumn.column]: between(
-							condition.minValue,
-							condition.maxValue
-						),
-					});
-				}
-			}
-		}
-
-		const appendWhere = await this.appendWhere();
-		if (appendWhere.length > 0) {
-			if (!query.where) {
-				query.where = [];
-			}
-
-			if ((query.where as Expression[]).length > 0) {
-				(query.where as Expression[]).push(and);
-			}
-
-			(query.where as Expression[]).push(...appendWhere);
-		}
-
-		const selectColumns: Record<string, SelectColumn<T>> = {};
-
-		if (aggregates !== undefined && aggregates.length > 0) {
-			if (!groupBy || groupBy.length === 0) {
-				throw new UnprocessableEntityError(
-					'At least one groupBy column is required when ' +
-						'using aggregates.'
-				);
-			}
-
-			if (!columns) {
-				columns = [];
-			}
-
-			for (const aggregate of aggregates) {
-				const mappedColumn = columnMap[aggregate.column];
-
-				const key = aggregate.alias || aggregate.column;
-				if (selectColumns[key]) {
-					throw new UnprocessableEntityError(
-						`Duplicate aggregate alias or column "${key}".`
-					);
-				}
-
-				let dbfn: DatabaseFunctionToken;
-
-				if (aggregate.function === 'count') {
-					dbfn = DatabaseFunctions.count();
-				}
-				else if (aggregate.function === 'sum') {
-					dbfn = DatabaseFunctions.sum(
-						identifier(mappedColumn.column as string)
-					);
-				}
-				else if (aggregate.function === 'avg') {
-					dbfn = DatabaseFunctions.average(
-						identifier(mappedColumn.column as string)
-					);
-				}
-				else if (aggregate.function === 'min') {
-					dbfn = DatabaseFunctions.min(
-						identifier(mappedColumn.column as string)
-					);
-				}
-				else if (aggregate.function === 'max') {
-					dbfn = DatabaseFunctions.max(
-						identifier(mappedColumn.column as string)
-					);
-				}
-				else {
-					throw new UnprocessableEntityError(
-						`Aggregate function "${aggregate.function}" ` +
-							'is not supported.'
-					);
-				}
-
-				joinColumn(aggregate.column);
-
-				selectColumns[key] = {
-					query: dbfn,
-					as: key,
-				};
-			}
-		}
-
-		// Validate groupBy columns for security
-		if (groupBy !== undefined && groupBy.length > 0) {
-			if (!aggregates || aggregates.length === 0) {
-				throw new UnprocessableEntityError(
-					'At least one aggregate is required when using ' +
-						'groupBy.'
-				);
-			}
-
-			if (!query.groupBy) {
-				query.groupBy = [];
-			}
-
-			for (const col of groupBy) {
-				const mappedColumn = joinColumn(col);
-
-				query.groupBy.push(mappedColumn.column as string);
-			}
-		}
-
-		if (columns !== undefined && columns.length > 0) {
-			for (const column of columns) {
-				const mappedColumn = joinColumn(column as string);
-				const columnKey = column as string;
-
-				if (!selectColumns[columnKey]) {
-					selectColumns[columnKey] = {
-						column: mappedColumn.column as string,
-						as: columnKey,
-					};
-				}
-			}
-		}
-		else {
-			// use all non-join columns from columnMap when no columns specified
-			for (const [columnKey, mappedColumn] of Object.entries(columnMap)) {
-				if (!mappedColumn.join) {
-					selectColumns[columnKey] = {
-						column: mappedColumn.column as string,
-						as: columnKey,
-					};
-				}
-			}
-
-			// ensure groupBy columns are included in select when using
-			// default column selection since many databases require them to
-			// be in both SELECT and GROUP BY clauses
-			if (groupBy !== undefined && groupBy.length > 0) {
-				for (const col of groupBy) {
-					const mappedColumn = joinColumn(col);
-					selectColumns[col] = {
-						column: mappedColumn.column as string,
-						as: col,
-					};
-				}
-			}
-		}
-
-		if (Object.keys(selectColumns).length > 0) {
-			query.columns = Object.values(selectColumns) as SelectColumn<T>[];
-		}
-
-		// Order by columns
-		if (order !== undefined) {
-			query.orderBy = {};
-
-			for (const column in order) {
-				const mappedColumn = joinColumn(column);
-				const direction = order[column] || 'ASC';
-				query.orderBy[mappedColumn.column as keyof T] = direction;
-			}
-		}
-
-		if (Object.keys(joins).length > 0) {
-			query.join = Object.values(joins);
-		}
-
-		return query;
-	}
-
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	protected async appendWhere(): Promise<KeyValExpression<any>[]> {
-		return [];
+		return restQueryBuilder.getQuery();
 	}
 
 	override async handle(

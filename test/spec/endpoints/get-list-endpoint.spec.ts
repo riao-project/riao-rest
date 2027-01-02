@@ -1,6 +1,13 @@
 import 'jasmine';
+import { QueryRepository } from '@riao/dbal';
 import { env } from '../../env';
 import { repo, User } from '../../../examples/quick-start';
+import { RiaoGetListEndpoint } from '../../../src/endpoints';
+import {
+	createTestEndpoint,
+	createTestRequest,
+	createTestResponse,
+} from '../../helpers/create-test-endpoint';
 
 describe('GetListUsersEndpoint (integration)', () => {
 	it('retrieves all users from the database', async () => {
@@ -165,5 +172,69 @@ describe('GetListUsersEndpoint (integration)', () => {
 
 		const body = (await res.json()) as User[];
 		expect(Array.isArray(body)).toBeTrue();
+	});
+
+	it('applies mapped ordering and pagination', async () => {
+		const endpoint = createTestEndpoint(RiaoGetListEndpoint<User>);
+		const repository = jasmine.createSpyObj<QueryRepository<User>>('repo', [
+			'find',
+		]);
+		repository.find.and.resolveTo([]);
+		endpoint.repo = repository;
+
+		const params = { orderBy: 'id', orderDirection: 'DESC' };
+		Reflect.set(params, 'limit', 5);
+		Reflect.set(params, 'offset', 2);
+
+		await endpoint.handle(
+			createTestRequest({ query: params }),
+			createTestResponse(),
+			jasmine.createSpy()
+		);
+
+		const query = repository.find.calls.mostRecent().args[0];
+		expect(query.limit).toBe(5);
+		expect(query.offset).toBe(2);
+		expect(query.orderBy).toEqual({ id: 'DESC' });
+		expect<unknown>(query.columns).toEqual([{ column: 'id', as: 'id' }]);
+	});
+
+	it('accepts mapped order keys without a direction', async () => {
+		const endpoint = createTestEndpoint(RiaoGetListEndpoint<User>);
+		const repository = jasmine.createSpyObj<QueryRepository<User>>('repo', [
+			'find',
+		]);
+		repository.find.and.resolveTo([]);
+		endpoint.repo = repository;
+
+		await endpoint.handle(
+			createTestRequest({ query: { orderBy: 'id' } }),
+			createTestResponse(),
+			jasmine.createSpy()
+		);
+
+		expect(
+			repository.find.calls.mostRecent().args[0].orderBy
+		).toBeUndefined();
+	});
+
+	it('rejects unmapped order keys even without a direction', async () => {
+		const endpoint = createTestEndpoint(RiaoGetListEndpoint<User>);
+		const repository = jasmine.createSpyObj<QueryRepository<User>>('repo', [
+			'find',
+		]);
+		endpoint.repo = repository;
+
+		await expectAsync(
+			endpoint.handle(
+				createTestRequest({ query: { orderBy: 'secret' } }),
+				createTestResponse(),
+				jasmine.createSpy()
+			)
+		).toBeRejectedWithError(
+			'Column "secret" is not a valid selectable column.'
+		);
+
+		expect(repository.find).not.toHaveBeenCalled();
 	});
 });
