@@ -32,9 +32,13 @@ export class RestQueryBuilder<T extends DatabaseRecordWithId> {
 		const defaults = this.restQuery.defaultQuery();
 		this.query = { ...defaults };
 
-		// Copy defaults
+		// Copy defaultQuery
+
 		if (Array.isArray(defaults.where)) {
-			this.query.where = [...defaults.where];
+			// Keep the default expression grouped when conditions are appended.
+			this.query.where = defaults.where.length
+				? [[...defaults.where]]
+				: [];
 		}
 
 		if (defaults.orderBy) {

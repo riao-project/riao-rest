@@ -1,5 +1,5 @@
 import 'jasmine';
-import { ColumnType, like, QueryRepository, SelectQuery } from '@riao/dbal';
+import { ColumnType, like, or, QueryRepository, SelectQuery } from '@riao/dbal';
 import { BigIntKeyColumn } from '@riao/dbal/column-pack';
 import { RestServer } from 'api-machine';
 import { maindb } from '../../../database/main';
@@ -21,7 +21,7 @@ let fixtureRepo: QueryRepository<FixtureRecord>;
 const fixtureDefaults: SelectQuery<FixtureRecord> = {
 	limit: 1000,
 	offset: 0,
-	where: [],
+	where: [{ id: '103' }, or, { name: like('visible%') }],
 };
 
 class FixtureQuery extends RestQuery<FixtureRecord> {
@@ -180,8 +180,30 @@ describe('Router-level RestQuery over HTTP', () => {
 		expect(afterLimit.status).toBe(200);
 		expect((await afterLimit.json() as unknown[]).length).toBe(2);
 		expect(fixtureDefaults.limit).toBe(1000);
-		expect<unknown>(fixtureDefaults.where).toEqual([]);
+		expect<unknown>(fixtureDefaults.where)
+			.toEqual([{ id: '103' }, or, { name: like('visible%') }]);
 		expect(fixtureDefaults.orderBy).toBeUndefined();
+	});
+
+	it('GetOne and Search cannot bypass default OR filters', async () => {
+		const hidden = await fetch(`${url}/103`);
+		expect(hidden.status).toBe(404);
+
+		const visible = await fetch(`${url}/101`);
+		expect(visible.status).toBe(200);
+
+		const response = await fetch(`${url}/search`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				where: [{ column: 'id', operator: '=', value: '103' }],
+			}),
+		});
+		expect(response.status).toBe(200);
+		const body = await response.json() as {
+			records: unknown[]; count: number;
+		};
+		expect(body).toEqual({ records: [], count: 0 });
 	});
 
 	it('Search resolves mapped keys and hides the unmapped field', async () => {

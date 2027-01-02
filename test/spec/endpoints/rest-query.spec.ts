@@ -1,6 +1,11 @@
 import 'jasmine';
 import {
-	and, DatabaseQueryBuilder, gt, SelectQuery, Subquery,
+	and,
+	DatabaseQueryBuilder,
+	gt,
+	or,
+	SelectQuery,
+	Subquery,
 } from '@riao/dbal';
 // eslint-disable-next-line max-len
 import type { KeyValExpression } from '@riao/dbal/expression/key-val-expression';
@@ -530,14 +535,18 @@ describe('RestQueryBuilder', () => {
 		expect(secondQuery.groupBy).not.toBe(defaults.groupBy);
 		expect(secondQuery.columns).not.toBe(defaults.columns);
 		expect(secondQuery.join).not.toBe(defaults.join);
-		expect(conditions(secondQuery)[0]).toBe(expression);
-		expect(conditions(secondQuery)[0] instanceof Subquery).toBeTrue();
+		const defaultGroup = conditions(secondQuery)[0];
+		expect(Array.isArray(defaultGroup)).toBeTrue();
+		expect(defaultGroup).toEqual([expression]);
+		expect((defaultGroup as unknown[])[0]).toBe(expression);
+		expect((defaultGroup as unknown[])[0] instanceof Subquery).toBeTrue();
 		expect(secondQuery.limit).toBe(1000);
 		expect(secondQuery.offset).toBe(0);
 		expect(secondQuery.orderBy).toEqual({ id: 'ASC' });
 		expect(secondQuery.groupBy).toEqual(['id']);
-		expect(secondQuery.join?.map((join) => join.table))
-			.toEqual(['configured']);
+		expect(secondQuery.join?.map((join) => join.table)).toEqual([
+			'configured',
+		]);
 		expect(firstQuery.limit).toBe(5);
 		expect(firstQuery.offset).toBe(2);
 		expect(firstQuery.orderBy).toEqual({ id: 'ASC', name: 'DESC' });
@@ -548,8 +557,9 @@ describe('RestQueryBuilder', () => {
 		expect(defaults.orderBy).toEqual({ id: 'ASC' });
 		expect(defaults.groupBy).toEqual(['id']);
 		expect(defaults.columns).toEqual(['id']);
-		expect(defaults.join?.map((join) => join.table))
-			.toEqual(['configured']);
+		expect(defaults.join?.map((join) => join.table)).toEqual([
+			'configured',
+		]);
 	});
 
 	it('merges joins with mapped definitions taking precedence', async () => {
@@ -601,6 +611,87 @@ describe('RestQueryBuilder', () => {
 			and,
 			{ name: 'visible' },
 		]);
+	});
+
+	it('groups default OR conditions before appended filters', async () => {
+		const defaults: SelectQuery<Record> = {
+			where: [{ id: '1' }, or, { id: '2' }],
+		};
+		class OrQuery extends ResourceQuery {
+			override defaultQuery() {
+				return defaults;
+			}
+
+			override async baseWhere(): Promise<KeyValExpression[]> {
+				return [{ tenant: 'T' }];
+			}
+		}
+		const result = new RestSearchQueryBuilder({ restQuery: new OrQuery() });
+
+		await result.build({});
+		result.appendCondition({ id: '1' });
+		await result.buildSearch({
+			where: [{ column: 'name', operator: '=', value: 'visible' }],
+			groupBy: undefined,
+			aggregates: undefined,
+		});
+
+		const query = result.getQuery();
+		expect<unknown>(query.where).toEqual([
+			[{ id: '1' }, or, { id: '2' }],
+			and,
+			{ tenant: 'T' },
+			and,
+			{ id: '1' },
+			and,
+			{ name: 'visible' },
+		]);
+		const sql = new DatabaseQueryBuilder()
+			.select({
+				table: 'records',
+				...query,
+			})
+			.toDatabaseQuery().sql;
+		expect(sql).toContain(
+			'WHERE ((("id" = ?) OR ("id" = ?)) AND ("tenant" = ?) ' +
+				'AND ("id" = ?) AND ("name" = ?))'
+		);
+		expect<unknown>(defaults.where).toEqual([{ id: '1' }, or, { id: '2' }]);
+	});
+
+	it('groups default expressions even without new filters', async () => {
+		const defaults: SelectQuery<Record> = {
+			where: [{ id: '1' }, or, { id: '2' }],
+		};
+		class OrQuery extends ResourceQuery {
+			override defaultQuery() {
+				return defaults;
+			}
+		}
+		const result = new RestQueryBuilder({ restQuery: new OrQuery() });
+
+		await result.build({});
+
+		expect<unknown>(result.getQuery().where).toEqual([[
+			{ id: '1' }, or, { id: '2' },
+		]]);
+		expect<unknown>(defaults.where).toEqual([{ id: '1' }, or, { id: '2' }]);
+	});
+
+	it('does not group an empty default array', async () => {
+		class EmptyWhereQuery extends ResourceQuery {
+			override defaultQuery() {
+				return { where: [] };
+			}
+		}
+		const result = new RestQueryBuilder({
+			restQuery: new EmptyWhereQuery(),
+		});
+
+		await result.build({});
+		expect<unknown>(result.getQuery().where).toEqual([]);
+		result.appendCondition({ id: '1' });
+		expect<unknown>(result.getQuery().where).toEqual([{ id: '1' }]);
 	});
 
 	it('waits for asynchronous base conditions before completing', async () => {
