@@ -2827,9 +2827,10 @@ describe('SearchEndpoint (integration)', () => {
 				fail('Expected UnprocessableEntityError');
 			}
 			catch (error) {
-				const errMsg = 'not a valid filterable column';
 				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				expect((error as any).message).toContain(errMsg);
+				expect((error as any).message).toBe(
+					'Column "profile_name" is not supported for filtering.'
+				);
 			}
 		});
 

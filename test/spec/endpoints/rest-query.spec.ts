@@ -11,6 +11,7 @@ import {
 import type { KeyValExpression } from '@riao/dbal/expression/key-val-expression';
 import { identifier } from '@riao/dbal/expression/identifier';
 import { SqliteDriver } from '@riao/sqlite';
+import { UnprocessableEntityError } from 'api-machine';
 import {
 	RiaoGetListEndpoint,
 	RiaoGetOneEndpoint,
@@ -39,6 +40,18 @@ class ResourceQuery extends RestQuery<Record> {
 			id: { column: 'id' },
 			name: { column: 'name' },
 			secret: { column: 'secret' },
+		};
+	}
+}
+
+class ObjectMappingQuery extends RestQuery<Record> {
+	override mapColumns(): RiaoColumnMap<Record> {
+		return {
+			id: { column: 'id' },
+			display: { column: { column: 'name', as: 'publicName' } },
+			expression: {
+				column: { query: identifier('name'), as: 'computed' },
+			},
 		};
 	}
 }
@@ -618,10 +631,14 @@ describe('RestQueryBuilder', () => {
 
 		await result.build({ columns: ['id', 'mapped'] });
 
-		expect(result.getQuery().join?.map((join) => join.alias))
-			.toEqual(['10', '2']);
-		expect(result.getQuery().join?.map((join) => join.table))
-			.toEqual(['first', 'mapped']);
+		expect(result.getQuery().join?.map((join) => join.alias)).toEqual([
+			'10',
+			'2',
+		]);
+		expect(result.getQuery().join?.map((join) => join.table)).toEqual([
+			'first',
+			'mapped',
+		]);
 	});
 
 	it('keeps dependent joins ordered and appends new joins', async () => {
@@ -660,7 +677,11 @@ describe('RestQueryBuilder', () => {
 		}
 		const driver = new SqliteDriver();
 		await driver.connect({
-			database: ':memory:', host: '', port: 0, username: '', password: '',
+			database: ':memory:',
+			host: '',
+			port: 0,
+			username: '',
+			password: '',
 		});
 
 		try {
@@ -671,12 +692,14 @@ describe('RestQueryBuilder', () => {
 				sql: 'CREATE TABLE posts (id TEXT, user_id TEXT, title TEXT);',
 			});
 			await driver.query({
-				sql: 'CREATE TABLE comments ' +
+				sql:
+					'CREATE TABLE comments ' +
 					'(id TEXT, post_id TEXT, content TEXT);',
 			});
 			await driver.query({ sql: 'CREATE TABLE tags (id TEXT);' });
 			await driver.query({
-				sql: 'INSERT INTO users VALUES (?);', params: ['1'],
+				sql: 'INSERT INTO users VALUES (?);',
+				params: ['1'],
 			});
 			await driver.query({
 				sql: 'INSERT INTO posts VALUES (?, ?, ?);',
@@ -687,7 +710,8 @@ describe('RestQueryBuilder', () => {
 				params: ['3', '2', 'comment'],
 			});
 			await driver.query({
-				sql: 'INSERT INTO tags VALUES (?);', params: ['3'],
+				sql: 'INSERT INTO tags VALUES (?);',
+				params: ['3'],
 			});
 
 			const result = new RestQueryBuilder({
@@ -695,20 +719,32 @@ describe('RestQueryBuilder', () => {
 			});
 			await result.build({ columns: ['id', 'post', 'comment'] });
 			const query = result.getQuery();
-			expect(query.join?.map((join) => join.table))
-				.toEqual(['posts', 'comments', 'tags']);
+			expect(query.join?.map((join) => join.table)).toEqual([
+				'posts',
+				'comments',
+				'tags',
+			]);
 			expect<unknown>(query.join?.[0]).toBe(replacement);
-			expect(result.getQuery().join?.map((join) => join.table))
-				.toEqual(['posts', 'comments', 'tags']);
-			const sql = new DatabaseQueryBuilder().select({
-				table: 'users', ...query,
-			}).toDatabaseQuery();
-			expect(sql.sql.indexOf('JOIN "posts"'))
-				.toBeLessThan(sql.sql.indexOf('JOIN "comments"'));
-			expect(sql.sql.indexOf('JOIN "comments"'))
-				.toBeLessThan(sql.sql.indexOf('JOIN "tags"'));
-			expect((await driver.query(sql)).results)
-				.toEqual([{ id: '1', post: 'post', comment: 'comment' }]);
+			expect(result.getQuery().join?.map((join) => join.table)).toEqual([
+				'posts',
+				'comments',
+				'tags',
+			]);
+			const sql = new DatabaseQueryBuilder()
+				.select({
+					table: 'users',
+					...query,
+				})
+				.toDatabaseQuery();
+			expect(sql.sql.indexOf('JOIN "posts"')).toBeLessThan(
+				sql.sql.indexOf('JOIN "comments"')
+			);
+			expect(sql.sql.indexOf('JOIN "comments"')).toBeLessThan(
+				sql.sql.indexOf('JOIN "tags"')
+			);
+			expect((await driver.query(sql)).results).toEqual([
+				{ id: '1', post: 'post', comment: 'comment' },
+			]);
 		}
 		finally {
 			await driver.disconnect();
@@ -798,9 +834,9 @@ describe('RestQueryBuilder', () => {
 
 		await result.build({});
 
-		expect<unknown>(result.getQuery().where).toEqual([[
-			{ id: '1' }, or, { id: '2' },
-		]]);
+		expect<unknown>(result.getQuery().where).toEqual([
+			[{ id: '1' }, or, { id: '2' }],
+		]);
 		expect<unknown>(defaults.where).toEqual([{ id: '1' }, or, { id: '2' }]);
 	});
 
@@ -931,7 +967,10 @@ describe('RestSearchQueryBuilder', () => {
 				groupBy: undefined,
 				aggregates: undefined,
 			})
-		).toBeRejectedWithError(/not a valid filterable column/);
+		).toBeRejectedWithError(
+			UnprocessableEntityError,
+			'Column "id" is not supported for filtering.'
+		);
 	});
 
 	it('rejects unsupported filters and aggregates', async () => {
@@ -1033,6 +1072,105 @@ describe('RestSearchQueryBuilder', () => {
 		for (const fn of ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX']) {
 			expect(sql).toContain(fn);
 		}
+	});
+
+	it('rejects object-backed sort mappings with 422', async () => {
+		for (const column of ['display', 'expression']) {
+			const result = new RestSearchQueryBuilder({
+				restQuery: new ObjectMappingQuery(),
+			});
+			await expectAsync(
+				result.build({
+					columns: ['id'],
+					order: { [column]: 'ASC' },
+				})
+			).toBeRejectedWithError(
+				UnprocessableEntityError,
+				`Column "${column}" is not supported for sorting.`
+			);
+		}
+	});
+
+	it('rejects unsupported mappings before selecting them', async () => {
+		const result = new RestSearchQueryBuilder({
+			restQuery: new ObjectMappingQuery(),
+		});
+		await result.build({ columns: ['id'] });
+
+		expect(() =>
+			result.loadColumn({
+				column: 'display',
+				select: true,
+				requireStringOperation: true,
+			})
+		).toThrowError(
+			UnprocessableEntityError,
+			'Column "display" is not supported for this operation.'
+		);
+		expect(columns(result.getQuery())).toEqual(['id']);
+	});
+
+	it('rejects object-backed group mappings with 422', async () => {
+		for (const column of ['display', 'expression']) {
+			const result = new RestSearchQueryBuilder({
+				restQuery: new ObjectMappingQuery(),
+			});
+			await result.build({ columns: ['id'] });
+			await expectAsync(
+				result.buildSearch({
+					where: undefined,
+					groupBy: [column],
+					aggregates: [{ column: 'id', function: 'count' }],
+				})
+			).toBeRejectedWithError(
+				UnprocessableEntityError,
+				`Column "${column}" is not supported for grouping.`
+			);
+		}
+	});
+
+	it('rejects object-backed non-count aggregates with 422', async () => {
+		for (const column of ['display', 'expression']) {
+			for (const fn of ['sum', 'avg', 'min', 'max'] as const) {
+				const result = new RestSearchQueryBuilder({
+					restQuery: new ObjectMappingQuery(),
+				});
+				await result.build({ columns: ['id'] });
+				await expectAsync(
+					result.buildSearch({
+						where: undefined,
+						groupBy: ['id'],
+						aggregates: [{ column, function: fn }],
+					})
+				).toBeRejectedWithError(
+					UnprocessableEntityError,
+					`Column "${column}" is not supported ` +
+						'for non-count aggregation.'
+				);
+			}
+		}
+	});
+
+	it('still selects object mappings and accepts them for count', async () => {
+		const result = new RestSearchQueryBuilder({
+			restQuery: new ObjectMappingQuery(),
+		});
+		await result.build({ columns: ['id', 'display', 'expression'] });
+		await result.buildSearch({
+			where: undefined,
+			groupBy: ['id'],
+			aggregates: [{ column: 'display', function: 'count', alias: 'n' }],
+		});
+		const query = result.getQuery();
+		expect(columns(query)).toEqual(['id', 'display', 'expression', 'n']);
+		const sql = new DatabaseQueryBuilder()
+			.select({
+				table: 'records',
+				...query,
+			})
+			.toDatabaseQuery().sql;
+		expect(sql).toContain('COUNT(*) AS "n"');
+		expect(sql).toContain('"name" AS "display"');
 	});
 
 	it('rejects duplicate aggregate aliases', async () => {

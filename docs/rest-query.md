@@ -73,6 +73,8 @@ class UsersRestQuery extends RestQuery<User> {
 
 The key is the returned API field name; the value points to a physical column or a selection expression and can include a join. Fields that require joins are not selected by default. Search can select them explicitly, and filters or sorting can load their joins without implicitly selecting them.
 
+For filtering, sorting, grouping, and non-count aggregates, mappings must be string column names. Object-backed mappings can still be selected explicitly and used with `count`; other operations return 422 for those mappings.
+
 ## Joins
 
 Use an identifier expression for `on`; a raw string is treated as a bound value, not as SQL. Multiple joins can be supplied as an array. They are processed in array order and deduplicated by alias or table name; use distinct aliases when joining the same table for different purposes.

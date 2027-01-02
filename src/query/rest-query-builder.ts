@@ -142,11 +142,28 @@ export class RestQueryBuilder<T extends DatabaseRecordWithId> {
 		column: string;
 		mappedColumn?: RiaoMappedColumn<T>;
 		select?: boolean;
+		requireStringOperation?: boolean | string;
 	}) {
 		const { column, mappedColumn: initialMappedColumn } = options;
 		let mappedColumn = initialMappedColumn;
 		if (!mappedColumn) {
 			mappedColumn = this.getMappedColumn(column);
+		}
+
+		/**
+		 * TODO: Remove this once other column types are properly supported
+		 */
+		if (
+			options.requireStringOperation &&
+			typeof mappedColumn.column !== 'string'
+		) {
+			const operation =
+				typeof options.requireStringOperation === 'string'
+					? options.requireStringOperation
+					: 'this operation';
+			throw new UnprocessableEntityError(
+				`Column "${column}" is not supported for ${operation}.`
+			);
 		}
 
 		if (options.select && !Object.hasOwn(this.selectColumns, column)) {
@@ -248,7 +265,11 @@ export class RestQueryBuilder<T extends DatabaseRecordWithId> {
 				continue;
 			}
 
-			this.loadColumn({ column: key, mappedColumn });
+			this.loadColumn({
+				column: key,
+				mappedColumn,
+				requireStringOperation: 'sorting',
+			});
 			if (!this.query.orderBy) {
 				this.query.orderBy = {};
 			}

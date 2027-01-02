@@ -41,6 +41,25 @@ class FixtureQuery extends RestQuery<FixtureRecord> {
 	}
 }
 
+class ObjectMappingQuery extends FixtureQuery {
+	override mapColumns() {
+		return {
+			...super.mapColumns(),
+			display: { column: { column: 'name', as: 'publicName' } },
+		};
+	}
+}
+
+class ObjectListEndpoint extends RiaoGetListEndpoint<FixtureRecord> {
+	override path = '/object-list';
+	override restQuery = ObjectMappingQuery;
+}
+
+class ObjectSearchEndpoint extends RiaoSearchEndpoint<FixtureRecord> {
+	override path = '/object-search';
+	override restQuery = ObjectMappingQuery;
+}
+
 class FixtureRouter extends RiaoRouter<FixtureRecord> {
 	override path = '/records';
 	override repo = fixtureRepo;
@@ -49,8 +68,10 @@ class FixtureRouter extends RiaoRouter<FixtureRecord> {
 	protected override async routes() {
 		return [
 			RiaoGetListEndpoint<FixtureRecord>,
+			ObjectListEndpoint,
 			RiaoGetOneEndpoint<FixtureRecord>,
 			RiaoSearchEndpoint<FixtureRecord>,
+			ObjectSearchEndpoint,
 		];
 	}
 }
@@ -168,20 +189,23 @@ describe('Router-level RestQuery over HTTP', () => {
 
 		const afterOne = await fetch(url);
 		expect(afterOne.status).toBe(200);
-		expect((await afterOne.json() as unknown[]).length).toBe(2);
+		expect(((await afterOne.json()) as unknown[]).length).toBe(2);
 
 		const limited = await fetch(
 			`${url}?limit=1&orderBy=publicName&orderDirection=DESC`
 		);
 		expect(limited.status).toBe(200);
-		expect((await limited.json() as unknown[]).length).toBe(1);
+		expect(((await limited.json()) as unknown[]).length).toBe(1);
 
 		const afterLimit = await fetch(url);
 		expect(afterLimit.status).toBe(200);
-		expect((await afterLimit.json() as unknown[]).length).toBe(2);
+		expect(((await afterLimit.json()) as unknown[]).length).toBe(2);
 		expect(fixtureDefaults.limit).toBe(1000);
-		expect<unknown>(fixtureDefaults.where)
-			.toEqual([{ id: '103' }, or, { name: like('visible%') }]);
+		expect<unknown>(fixtureDefaults.where).toEqual([
+			{ id: '103' },
+			or,
+			{ name: like('visible%') },
+		]);
 		expect(fixtureDefaults.orderBy).toBeUndefined();
 	});
 
@@ -200,8 +224,9 @@ describe('Router-level RestQuery over HTTP', () => {
 			}),
 		});
 		expect(response.status).toBe(200);
-		const body = await response.json() as {
-			records: unknown[]; count: number;
+		const body = (await response.json()) as {
+			records: unknown[];
+			count: number;
 		};
 		expect(body).toEqual({ records: [], count: 0 });
 	});
@@ -264,6 +289,75 @@ describe('Router-level RestQuery over HTTP', () => {
 					.toBe(422);
 			}
 		}
+	});
+
+	it('returns 422 for unsupported object-backed operations', async () => {
+		const list = await fetch(
+			`${url}/object-list?orderBy=display&orderDirection=ASC`
+		);
+		expect(list.status).toBe(422);
+		expect((await list.json() as { message: string }).message).toBe(
+			'Column "display" is not supported for sorting.'
+		);
+
+		const requests = [
+			{
+				body: { columns: ['id'], order: { display: 'ASC' } },
+				operation: 'sorting',
+			},
+			{
+				body: {
+					columns: ['id'],
+					groupBy: ['display'],
+					aggregates: [{ column: 'id', function: 'count' }],
+				},
+				operation: 'grouping',
+			},
+			{
+				body: {
+					columns: ['id'],
+					groupBy: ['id'],
+					aggregates: [{ column: 'display', function: 'sum' }],
+				},
+				operation: 'non-count aggregation',
+			},
+			{
+				body: {
+					columns: ['id'],
+					where: [{ column: 'display', operator: '=', value: 'x' }],
+				},
+				operation: 'filtering',
+			},
+		];
+
+		for (const { body, operation } of requests) {
+			const response = await fetch(`${url}/object-search`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(body),
+			});
+			expect(response.status).withContext(JSON.stringify(body)).toBe(422);
+			expect((await response.json() as { message: string }).message).toBe(
+				`Column "display" is not supported for ${operation}.`
+			);
+		}
+
+		const count = await fetch(`${url}/object-search`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				columns: ['id'],
+				groupBy: ['id'],
+				aggregates: [
+					{
+						column: 'display',
+						function: 'count',
+						alias: 'n',
+					},
+				],
+			}),
+		});
+		expect(count.status).toBe(200);
 	});
 
 	it('Search applies base conditions to records and count', async () => {

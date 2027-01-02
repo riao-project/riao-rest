@@ -58,16 +58,11 @@ export class RestSearchQueryBuilder<
 
 	protected searchWhere(conditions: RiaoSearchCondition[]) {
 		for (const condition of conditions) {
-			const mappedColumn = this.loadColumn({ column: condition.column });
-
-			if (typeof mappedColumn.column !== 'string') {
-				throw new UnprocessableEntityError(
-					`Column "${condition.column}" is not a valid ` +
-						'filterable column.'
-				);
-			}
-
-			const key = mappedColumn.column;
+			const mappedColumn = this.loadColumn({
+				column: condition.column,
+				requireStringOperation: 'filtering',
+			});
+			const key = mappedColumn.column as string;
 
 			if (condition.operator === '<') {
 				this.appendCondition({ [key]: lt(condition.value) });
@@ -130,6 +125,7 @@ export class RestSearchQueryBuilder<
 			const mappedColumn = this.loadColumn({
 				column,
 				select: !this.explicitColumns,
+				requireStringOperation: 'grouping',
 			});
 
 			this.query.groupBy.push(mappedColumn.column as string);
@@ -140,7 +136,13 @@ export class RestSearchQueryBuilder<
 		const existingKeys: string[] = [];
 
 		for (const aggregate of aggregates) {
-			const mappedColumn = this.loadColumn({ column: aggregate.column });
+			const mappedColumn = this.loadColumn({
+				column: aggregate.column,
+				requireStringOperation:
+					aggregate.function === 'count'
+						? false
+						: 'non-count aggregation',
+			});
 
 			const key = aggregate.alias || aggregate.column;
 			if (existingKeys.includes(key)) {
