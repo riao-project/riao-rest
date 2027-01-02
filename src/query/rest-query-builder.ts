@@ -22,7 +22,7 @@ export class RestQueryBuilder<T extends DatabaseRecordWithId> {
 	protected query: SelectQuery<T>;
 
 	protected selectColumns: Record<string, SelectColumn<T>> = {};
-	protected joins: Record<string, Join> = {};
+	protected joins = new Map<string, Join>();
 	protected explicitColumns = false;
 
 	constructor(options: RestQueryBuilderOptions<T>) {
@@ -55,6 +55,9 @@ export class RestQueryBuilder<T extends DatabaseRecordWithId> {
 
 		if (defaults.join) {
 			this.query.join = [...defaults.join];
+			for (const join of defaults.join) {
+				this.joins.set(join.alias || join.table, join);
+			}
 		}
 	}
 
@@ -105,15 +108,8 @@ export class RestQueryBuilder<T extends DatabaseRecordWithId> {
 			);
 		}
 
-		const joins = Object.values(this.joins);
-		if (joins.length > 0) {
-			this.query.join = [
-				...(this.query.join || []).filter(
-					(join) =>
-						!Object.hasOwn(this.joins, join.alias || join.table)
-				),
-				...joins,
-			];
+		if (this.joins.size > 0) {
+			this.query.join = [...this.joins.values()];
 		}
 
 		return this.query;
@@ -169,11 +165,7 @@ export class RestQueryBuilder<T extends DatabaseRecordWithId> {
 				: [mappedColumn.join];
 
 			for (const join of joinList) {
-				Object.defineProperty(this.joins, join.alias || join.table, {
-					value: join,
-					enumerable: true,
-					configurable: true,
-				});
+				this.joins.set(join.alias || join.table, join);
 			}
 		}
 	}

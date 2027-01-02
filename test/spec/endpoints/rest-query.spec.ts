@@ -10,6 +10,7 @@ import {
 // eslint-disable-next-line max-len
 import type { KeyValExpression } from '@riao/dbal/expression/key-val-expression';
 import { identifier } from '@riao/dbal/expression/identifier';
+import { SqliteDriver } from '@riao/sqlite';
 import {
 	RiaoGetListEndpoint,
 	RiaoGetOneEndpoint,
@@ -583,10 +584,135 @@ describe('RestQueryBuilder', () => {
 		await result.build({ columns: ['joined'] });
 		const joins = result.getQuery().join || [];
 		expect(joins.map((join) => join.alias || join.table)).toEqual([
-			'configured',
 			'o',
+			'configured',
 		]);
-		expect<unknown>(joins[1].on).toEqual({ 'o.id': identifier('id') });
+		expect<unknown>(joins[0].on).toEqual({ 'o.id': identifier('id') });
+		expect(result.getQuery().join).toEqual(joins);
+	});
+
+	it('keeps insertion order for numeric-looking join aliases', async () => {
+		class NumericAliasQuery extends RestQuery<Record> {
+			override mapColumns() {
+				return {
+					id: { column: 'id' },
+					mapped: {
+						column: 'mapped.id',
+						join: { table: 'mapped', alias: '2' },
+					},
+				};
+			}
+
+			override defaultQuery() {
+				return {
+					join: [
+						{ table: 'first', alias: '10' },
+						{ table: 'second', alias: '2' },
+					],
+				};
+			}
+		}
+		const result = new RestQueryBuilder({
+			restQuery: new NumericAliasQuery(),
+		});
+
+		await result.build({ columns: ['id', 'mapped'] });
+
+		expect(result.getQuery().join?.map((join) => join.alias))
+			.toEqual(['10', '2']);
+		expect(result.getQuery().join?.map((join) => join.table))
+			.toEqual(['first', 'mapped']);
+	});
+
+	it('keeps dependent joins ordered and appends new joins', async () => {
+		const posts = {
+			table: 'posts',
+			type: 'LEFT' as const,
+			on: { 'posts.user_id': identifier('users.id') },
+		};
+		const comments = {
+			table: 'comments',
+			type: 'LEFT' as const,
+			on: { 'comments.post_id': identifier('posts.id') },
+		};
+		const replacement = { ...posts, type: 'INNER' as const };
+		class OrderedQuery extends RestQuery<Record> {
+			override mapColumns() {
+				return {
+					id: { column: 'users.id' },
+					post: { column: 'posts.title', join: replacement },
+					comment: {
+						column: 'comments.content',
+						join: [
+							comments,
+							{
+								table: 'tags',
+								on: { 'tags.id': identifier('comments.id') },
+							},
+						],
+					},
+				};
+			}
+
+			override defaultQuery() {
+				return { join: [posts, comments] };
+			}
+		}
+		const driver = new SqliteDriver();
+		await driver.connect({
+			database: ':memory:', host: '', port: 0, username: '', password: '',
+		});
+
+		try {
+			await driver.query({
+				sql: 'CREATE TABLE users (id TEXT);',
+			});
+			await driver.query({
+				sql: 'CREATE TABLE posts (id TEXT, user_id TEXT, title TEXT);',
+			});
+			await driver.query({
+				sql: 'CREATE TABLE comments ' +
+					'(id TEXT, post_id TEXT, content TEXT);',
+			});
+			await driver.query({ sql: 'CREATE TABLE tags (id TEXT);' });
+			await driver.query({
+				sql: 'INSERT INTO users VALUES (?);', params: ['1'],
+			});
+			await driver.query({
+				sql: 'INSERT INTO posts VALUES (?, ?, ?);',
+				params: ['2', '1', 'post'],
+			});
+			await driver.query({
+				sql: 'INSERT INTO comments VALUES (?, ?, ?);',
+				params: ['3', '2', 'comment'],
+			});
+			await driver.query({
+				sql: 'INSERT INTO tags VALUES (?);', params: ['3'],
+			});
+
+			const result = new RestQueryBuilder({
+				restQuery: new OrderedQuery(),
+			});
+			await result.build({ columns: ['id', 'post', 'comment'] });
+			const query = result.getQuery();
+			expect(query.join?.map((join) => join.table))
+				.toEqual(['posts', 'comments', 'tags']);
+			expect<unknown>(query.join?.[0]).toBe(replacement);
+			expect(result.getQuery().join?.map((join) => join.table))
+				.toEqual(['posts', 'comments', 'tags']);
+			const sql = new DatabaseQueryBuilder().select({
+				table: 'users', ...query,
+			}).toDatabaseQuery();
+			expect(sql.sql.indexOf('JOIN "posts"'))
+				.toBeLessThan(sql.sql.indexOf('JOIN "comments"'));
+			expect(sql.sql.indexOf('JOIN "comments"'))
+				.toBeLessThan(sql.sql.indexOf('JOIN "tags"'));
+			expect((await driver.query(sql)).results)
+				.toEqual([{ id: '1', post: 'post', comment: 'comment' }]);
+		}
+		finally {
+			await driver.disconnect();
+		}
 	});
 
 	it('combines base conditions and request conditions with AND', async () => {
