@@ -2,9 +2,103 @@ import 'jasmine';
 import { env } from '../../env';
 import { repo, User } from '../../../examples/quick-start';
 import { RiaoSearchEndpoint } from '../../../src/endpoints';
-import { and, like } from '@riao/dbal';
+import { and, like, QueryRepository } from '@riao/dbal';
 import { identifier } from '@riao/dbal/expression/identifier';
 import { postsRepo } from './search-aggregation.endpoints';
+import {
+	createTestEndpoint,
+	createTestRequest,
+	createTestResponse,
+} from '../../helpers/create-test-endpoint';
+import { RestQuery } from '../../../src/query';
+
+class TestSearchEndpoint extends RiaoSearchEndpoint<User> {}
+
+describe('Search endpoint query handling', () => {
+	it('counts without pagination or sorting', async () => {
+		const endpoint = createTestEndpoint(RiaoSearchEndpoint<{ id: string }>);
+		const repository = jasmine.createSpyObj<
+			QueryRepository<{ id: string }>
+		>('repo', ['find', 'count']);
+		repository.find.and.resolveTo([{ id: '1' }]);
+		repository.count.and.resolveTo(7);
+		endpoint.repo = repository;
+
+		const result = await endpoint.handle(
+			createTestRequest({
+				body: {
+					columns: ['id'],
+					order: { id: 'DESC' },
+					limit: 2,
+					offset: 1,
+				},
+			}),
+			createTestResponse(),
+			jasmine.createSpy()
+		);
+
+		expect(result.count).toBe(7);
+		expect(result.records.length).toBe(1);
+
+		const find = repository.find.calls.mostRecent().args[0];
+		const count = repository.count.calls.mostRecent().args[0];
+		expect(find.limit).toBe(2);
+		expect(find.offset).toBe(1);
+		expect(find.orderBy).toEqual({ id: 'DESC' });
+
+		expect(count?.limit).toBeUndefined();
+		expect(count?.offset).toBeUndefined();
+		expect(count?.orderBy).toBeUndefined();
+		expect<unknown>(count?.columns).toEqual([{ column: 'id', as: 'id' }]);
+	});
+
+	it('starts with a fresh query for each request', async () => {
+		const endpoint = createTestEndpoint(RiaoSearchEndpoint<User>, {
+			id: { column: 'id' },
+			name: { column: 'name' },
+		});
+		const repository = jasmine.createSpyObj<QueryRepository<User>>('repo', [
+			'find',
+			'count',
+		]);
+		repository.find.and.resolveTo([]);
+		repository.count.and.resolveTo(0);
+		endpoint.repo = repository;
+
+		await endpoint.handle(
+			createTestRequest({
+				body: {
+					columns: ['name'],
+					where: [{ column: 'name', operator: '=', value: 'first' }],
+				},
+			}),
+			createTestResponse(),
+			jasmine.createSpy()
+		);
+
+		await endpoint.handle(
+			createTestRequest({ body: {} }),
+			createTestResponse(),
+			jasmine.createSpy()
+		);
+
+		const calls = repository.find.calls.allArgs();
+		expect<unknown>(calls[0][0].columns).toEqual([
+			{ column: 'name', as: 'name' },
+		]);
+
+		const conditions: unknown[] = Array.isArray(calls[0][0].where)
+			? calls[0][0].where
+			: [];
+		expect(conditions[0]).toEqual({ name: 'first' });
+
+		expect<unknown>(calls[1][0].columns).toEqual([
+			{ column: 'id', as: 'id' },
+			{ column: 'name', as: 'name' },
+		]);
+		expect(calls[1][0].where).toBeUndefined();
+	});
+});
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function findColumn(
@@ -1873,15 +1967,17 @@ describe('SearchEndpoint (integration)', () => {
 	describe('RiaoSearchEndpoint getQuery unit tests', () => {
 		it('includes columns in query when found in columnMap', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['id', 'name'],
@@ -1899,24 +1995,27 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('includes joins in query when join is defined', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: {
-									'profile.user_id': identifier('users.id'),
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: {
+										'profile.user_id':
+											identifier('users.id'),
+									},
 								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['id', 'profile_name'],
@@ -1933,15 +2032,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('selects non-join columns when none are provided', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					limit: 10,
@@ -1956,15 +2047,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('selects non-join columns from empty columns array', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: [],
@@ -1981,30 +2064,32 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('can join tables twice with aliases', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								// TODO: This shouldn't work?
-								on: 'profile.user_id = users.id',
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									// TODO: This shouldn't work?
+									on: 'profile.user_id = users.id',
+								},
 							},
-						},
-						role_name: {
-							column: 'role.name',
-							join: {
-								table: 'roles',
-								alias: 'role',
-								on: 'role.id = users.role_id',
+							role_name: {
+								column: 'role.name',
+								join: {
+									table: 'roles',
+									alias: 'role',
+									on: 'role.id = users.role_id',
+								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['profile_name', 'role_name'],
@@ -2021,27 +2106,29 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('deduplicates joins with same table but no alias', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								on: 'profile.user_id = users.id',
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									on: 'profile.user_id = users.id',
+								},
 							},
-						},
-						profile_email: {
-							column: 'profile.email',
-							join: {
-								table: 'profiles',
-								on: 'profile.user_id = users.id',
+							profile_email: {
+								column: 'profile.email',
+								join: {
+									table: 'profiles',
+									on: 'profile.user_id = users.id',
+								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['profile_name', 'profile_email'],
@@ -2058,29 +2145,31 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('deduplicates joins with same alias', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: 'profile.user_id = users.id',
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: 'profile.user_id = users.id',
+								},
 							},
-						},
-						profile_email: {
-							column: 'profile.email',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: 'profile.user_id = users.id',
+							profile_email: {
+								column: 'profile.email',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: 'profile.user_id = users.id',
+								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['profile_name', 'profile_email'],
@@ -2097,23 +2186,25 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('includes single join from array in query', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						post_title: {
-							column: 'posts.title',
-							join: [
-								{
-									table: 'posts',
-									alias: 'posts',
-									on: 'posts.user_id = users.id',
-								},
-							],
-						},
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							post_title: {
+								column: 'posts.title',
+								join: [
+									{
+										table: 'posts',
+										alias: 'posts',
+										on: 'posts.user_id = users.id',
+									},
+								],
+							},
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['post_title'],
@@ -2131,33 +2222,35 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('includes multiple joins from array in query', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						comment_author_email: {
-							column: 'users.email',
-							join: [
-								{
-									table: 'posts',
-									alias: 'posts',
-									on: 'posts.user_id = users.id',
-								},
-								{
-									table: 'comments',
-									alias: 'comments',
-									on: 'comments.post_id = posts.id',
-								},
-								{
-									table: 'users',
-									alias: 'comment_authors',
-									on: 'comments.user_id = users.id',
-								},
-							],
-						},
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							comment_author_email: {
+								column: 'users.email',
+								join: [
+									{
+										table: 'posts',
+										alias: 'posts',
+										on: 'posts.user_id = users.id',
+									},
+									{
+										table: 'comments',
+										alias: 'comments',
+										on: 'comments.post_id = posts.id',
+									},
+									{
+										table: 'users',
+										alias: 'comment_authors',
+										on: 'comments.user_id = users.id',
+									},
+								],
+							},
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['comment_author_email'],
@@ -2177,36 +2270,38 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('mixes single joins and array joins correctly', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: 'profile.user_id = users.id',
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: 'profile.user_id = users.id',
+								},
 							},
-						},
-						post_comment_count: {
-							column: 'COUNT(comments.id)',
-							join: [
-								{
-									table: 'posts',
-									alias: 'posts',
-									on: 'posts.user_id = users.id',
-								},
-								{
-									table: 'comments',
-									alias: 'comments',
-									on: 'comments.post_id = posts.id',
-								},
-							],
-						},
-					};
-				}
+							post_comment_count: {
+								column: 'COUNT(comments.id)',
+								join: [
+									{
+										table: 'posts',
+										alias: 'posts',
+										on: 'posts.user_id = users.id',
+									},
+									{
+										table: 'comments',
+										alias: 'comments',
+										on: 'comments.post_id = posts.id',
+									},
+								],
+							},
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['profile_name', 'post_comment_count'],
@@ -2223,30 +2318,33 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('handles array join in where clause', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						comment_content: {
-							column: 'comments.content',
-							join: [
-								{
-									table: 'posts',
-									alias: 'posts',
-									on: 'posts.user_id = users.id',
-								},
-								{
-									table: 'comments',
-									alias: 'comments',
-									on: 'comments.post_id = posts.id',
-								},
-							],
-						},
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							comment_content: {
+								column: 'comments.content',
+								join: [
+									{
+										table: 'posts',
+										alias: 'posts',
+										on: 'posts.user_id = users.id',
+									},
+									{
+										table: 'comments',
+										alias: 'comments',
+										on: 'comments.post_id = posts.id',
+									},
+								],
+							},
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
+					columns: ['comment_content'],
 					where: [
 						{
 							column: 'comment_content',
@@ -2268,23 +2366,25 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('handles array join in aggregates', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						post_id: {
-							column: 'posts.id',
-							join: [
-								{
-									table: 'posts',
-									alias: 'posts',
-									on: 'posts.user_id = users.id',
-								},
-							],
-						},
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							post_id: {
+								column: 'posts.id',
+								join: [
+									{
+										table: 'posts',
+										alias: 'posts',
+										on: 'posts.user_id = users.id',
+									},
+								],
+							},
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['post_id'],
@@ -2308,28 +2408,30 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('deduplicates joins in array with same table', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						post_data: {
-							column: 'posts.title',
-							join: [
-								{
-									table: 'posts',
-									alias: 'posts',
-									on: 'posts.user_id = users.id',
-								},
-								{
-									table: 'posts',
-									alias: 'posts',
-									on: 'posts.user_id = users.id',
-								},
-							],
-						},
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							post_data: {
+								column: 'posts.title',
+								join: [
+									{
+										table: 'posts',
+										alias: 'posts',
+										on: 'posts.user_id = users.id',
+									},
+									{
+										table: 'posts',
+										alias: 'posts',
+										on: 'posts.user_id = users.id',
+									},
+								],
+							},
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['post_data'],
@@ -2347,23 +2449,25 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('handles array join in order', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						post_rating: {
-							column: 'posts.rating',
-							join: [
-								{
-									table: 'posts',
-									alias: 'posts',
-									on: 'posts.user_id = users.id',
-								},
-							],
-						},
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							post_rating: {
+								column: 'posts.rating',
+								join: [
+									{
+										table: 'posts',
+										alias: 'posts',
+										on: 'posts.user_id = users.id',
+									},
+								],
+							},
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['post_rating'],
@@ -2382,14 +2486,16 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('creates where clause with single equality condition', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2414,15 +2520,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('creates where clause with less than operator', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2445,15 +2543,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('creates where with <= operator', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2476,14 +2566,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('creates where clause with > operator', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2506,15 +2589,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('creates where with >= operator', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2537,14 +2612,16 @@ describe('SearchEndpoint (integration)', () => {
 		});
 		it('creates where clause with LIKE operator', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2567,15 +2644,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('creates where clause with BETWEEN operator', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2599,15 +2668,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('rejects BETWEEN operator without minValue', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2634,15 +2695,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('rejects BETWEEN operator without maxValue', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2670,15 +2723,17 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('creates where clause with multiple conditions', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						name: { column: 'name' },
-						email: { column: 'email' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							name: { column: 'name' },
+							email: { column: 'email' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2710,15 +2765,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('rejects where with column not in columnMap', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2747,18 +2794,20 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('rejects where with non-string mapped column', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						profile_name: {
-							column: {
-								table: 'profiles',
-								column: 'name',
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							profile_name: {
+								column: {
+									table: 'profiles',
+									column: 'name',
+								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2778,31 +2827,35 @@ describe('SearchEndpoint (integration)', () => {
 				fail('Expected UnprocessableEntityError');
 			}
 			catch (error) {
-				const errMsg = 'not a valid filterable column';
 				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				expect((error as any).message).toContain(errMsg);
+				expect((error as any).message).toBe(
+					'Column "profile_name" is not supported for filtering.'
+				);
 			}
 		});
 
 		it('handles where with joins', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: 'profile.user_id = users.id',
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: 'profile.user_id = users.id',
+								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
+					columns: ['profile_name'],
 					where: [
 						{
 							column: 'profile_name',
@@ -2826,13 +2879,15 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('skips where clause when where array is empty', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [],
@@ -2848,14 +2903,16 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('does not create where clause when where is undefined', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					limit: 10,
@@ -2870,16 +2927,18 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('combines where and columns', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-						email: { column: 'email' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+							email: { column: 'email' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2909,16 +2968,18 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('combines where, columns, and order', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-						email: { column: 'email' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+							email: { column: 'email' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2944,15 +3005,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('handles where with numeric values', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -2974,29 +3027,26 @@ describe('SearchEndpoint (integration)', () => {
 			expect((query.where as any)?.length).toBe(1);
 		});
 
-		it('uses default empty getColumnMap', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				// eslint-disable-next-line max-len
-				// Do not override getColumnMap to test the default implementation
-			}
+		it('uses the default id-only column map', async () => {
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
+			const columnMap = endpoint['restQueryInstance'].mapColumns();
 
-			const endpoint = new TestSearchEndpoint();
-			const columnMap = endpoint['getColumnMap']();
-
-			expect(columnMap).toEqual({});
+			expect(columnMap).toEqual({ id: { column: 'id' } });
 		});
 
 		it('handles where with INARRAY operator', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['id'],
@@ -3023,15 +3073,17 @@ describe('SearchEndpoint (integration)', () => {
 		// eslint-disable-next-line max-len
 		it('handles where with INARRAY operator and array value', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			// eslint-disable-next-line max-len
 			const request = {
 				body: {
@@ -3059,19 +3111,21 @@ describe('SearchEndpoint (integration)', () => {
 		// eslint-disable-next-line max-len
 		it('appends where conditions from appendWhere method', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
 
-				override async appendWhere() {
-					return [{ tenant_id: 123 }];
-				}
+					override async baseWhere() {
+						return [{ tenant_id: 123 }];
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					limit: 10,
@@ -3088,20 +3142,22 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('combines request where and appendWhere', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-						tenant_id: { column: 'tenant_id' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+							tenant_id: { column: 'tenant_id' },
+						};
+					}
 
-				override async appendWhere() {
-					return [{ tenant_id: 456 }];
-				}
+					override async baseWhere() {
+						return [{ tenant_id: 456 }];
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					where: [
@@ -3126,21 +3182,23 @@ describe('SearchEndpoint (integration)', () => {
 		// eslint-disable-next-line max-len
 		it('handles appendWhere with multiple conditions', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-						tenant_id: { column: 'tenant_id' },
-						active: { column: 'active' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+							tenant_id: { column: 'tenant_id' },
+							active: { column: 'active' },
+						};
+					}
 
-				override async appendWhere() {
-					return [{ tenant_id: 789, active: true }];
-				}
+					override async baseWhere() {
+						return [{ tenant_id: 789, active: true }];
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					limit: 10,
@@ -3159,32 +3217,14 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('appendWhere returns empty array by default', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			const res = (await endpoint['appendWhere']()) as any;
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
+			const res = await endpoint['restQueryInstance'].baseWhere();
 
 			expect(res).toEqual([]);
 		});
 
 		it('handles count aggregate function', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3209,15 +3249,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('handles sum aggregate function', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3240,15 +3272,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('handles avg aggregate function', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3271,15 +3295,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('handles min aggregate function', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3302,15 +3318,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('handles max aggregate function', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3333,15 +3341,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('rejects aggregate with column not in columnMap', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3370,15 +3370,17 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('adds aggregate column to columns array', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['name'],
@@ -3403,15 +3405,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('handles multiple aggregates on same column', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3440,15 +3434,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('uses custom alias for aggregate', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3472,15 +3458,17 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('handles groupBy parameter', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['name'],
@@ -3503,15 +3491,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('rejects groupBy with column not in columnMap', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['nonexistent'],
@@ -3540,15 +3520,17 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('combines groupBy with aggregates', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['name'],
@@ -3574,15 +3556,17 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('empty aggregates array does not apply aggregation', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					aggregates: [],
@@ -3601,15 +3585,17 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('empty groupBy array does not apply grouping', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: [],
@@ -3628,15 +3614,17 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('aggregate with where clause', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3668,15 +3656,17 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('groupBy with where clause', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['name'],
@@ -3707,22 +3697,24 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('aggregate with join in columnMap', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: 'profile.user_id = users.id',
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: 'profile.user_id = users.id',
+								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3747,15 +3739,7 @@ describe('SearchEndpoint (integration)', () => {
 
 		// eslint-disable-next-line max-len
 		it('aggregates ignore duplicate columns from aggregatesByColumn', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3784,15 +3768,17 @@ describe('SearchEndpoint (integration)', () => {
 
 		it('throws error for unsupported aggregate function', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-					};
-				}
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			// Direct call to getQuery with unsupported function
 			// The validator bypassed here to test defensive code path
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -3830,15 +3816,7 @@ describe('SearchEndpoint (integration)', () => {
 		});
 
 		it('returns query with multiple aggregates all branches', async () => {
-			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-					};
-				}
-			}
-
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					groupBy: ['id'],
@@ -3949,15 +3927,17 @@ describe('SearchEndpoint (integration)', () => {
 				'columns are specified',
 			async () => {
 				class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-					override getColumnMap() {
-						return {
-							id: { column: 'id' },
-							name: { column: 'name' },
-						};
-					}
+					override restQuery = class extends RestQuery<User> {
+						override mapColumns() {
+							return {
+								id: { column: 'id' },
+								name: { column: 'name' },
+							};
+						}
+					};
 				}
 
-				const endpoint = new TestSearchEndpoint();
+				const endpoint = createTestEndpoint(TestSearchEndpoint);
 				const request = {
 					body: {
 						limit: 10,
@@ -3987,25 +3967,28 @@ describe('SearchEndpoint (integration)', () => {
 		// eslint-disable-next-line max-len
 		it('excludes join columns when no column array is provided', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: {
-									'profile.user_id': identifier('users.id'),
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: {
+										'profile.user_id':
+											identifier('users.id'),
+									},
 								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					limit: 10,
@@ -4036,37 +4019,39 @@ describe('SearchEndpoint (integration)', () => {
 				'with empty columns array',
 			async () => {
 				class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-					override getColumnMap() {
-						return {
-							id: { column: 'id' },
-							name: { column: 'name' },
-							profile_address: {
-								column: 'profile.address',
-								join: {
-									table: 'profiles',
-									alias: 'profile',
-									on: {
-										'profile.user_id':
-											identifier('users.id'),
+					override restQuery = class extends RestQuery<User> {
+						override mapColumns() {
+							return {
+								id: { column: 'id' },
+								name: { column: 'name' },
+								profile_address: {
+									column: 'profile.address',
+									join: {
+										table: 'profiles',
+										alias: 'profile',
+										on: {
+											'profile.user_id':
+												identifier('users.id'),
+										},
 									},
 								},
-							},
-							company_name: {
-								column: 'company.name',
-								join: {
-									table: 'companies',
-									alias: 'company',
-									on: {
-										'company.id':
-											identifier('users.company_id'),
+								company_name: {
+									column: 'company.name',
+									join: {
+										table: 'companies',
+										alias: 'company',
+										on: {
+											'company.id':
+												identifier('users.company_id'),
+										},
 									},
 								},
-							},
-						};
-					}
+							};
+						}
+					};
 				}
 
-				const endpoint = new TestSearchEndpoint();
+				const endpoint = createTestEndpoint(TestSearchEndpoint);
 				const request = {
 					body: {
 						columns: [],
@@ -4098,25 +4083,28 @@ describe('SearchEndpoint (integration)', () => {
 		// eslint-disable-next-line max-len
 		it('can retrieve joined columns when specified in column array', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: {
-									'profile.user_id': identifier('users.id'),
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: {
+										'profile.user_id':
+											identifier('users.id'),
+									},
 								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['id', 'profile_name'],
@@ -4146,36 +4134,39 @@ describe('SearchEndpoint (integration)', () => {
 		// eslint-disable-next-line max-len
 		it('can retrieve multiple joined columns when specified', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-						profile_bio: {
-							column: 'profile.bio',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: {
-									'profile.user_id': identifier('users.id'),
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+							profile_bio: {
+								column: 'profile.bio',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: {
+										'profile.user_id':
+											identifier('users.id'),
+									},
 								},
 							},
-						},
-						company_name: {
-							column: 'company.name',
-							join: {
-								table: 'companies',
-								alias: 'company',
-								on: {
-									'company.id':
-										identifier('users.company_id'),
+							company_name: {
+								column: 'company.name',
+								join: {
+									table: 'companies',
+									alias: 'company',
+									on: {
+										'company.id':
+											identifier('users.company_id'),
+									},
 								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['id', 'profile_bio', 'company_name'],
@@ -4208,26 +4199,29 @@ describe('SearchEndpoint (integration)', () => {
 		// eslint-disable-next-line max-len
 		it('handles mix of join and non-join columns when specified', async () => {
 			class TestSearchEndpoint extends RiaoSearchEndpoint<User> {
-				override getColumnMap() {
-					return {
-						id: { column: 'id' },
-						name: { column: 'name' },
-						email: { column: 'email' },
-						profile_name: {
-							column: 'profile.name',
-							join: {
-								table: 'profiles',
-								alias: 'profile',
-								on: {
-									'profile.user_id': identifier('users.id'),
+				override restQuery = class extends RestQuery<User> {
+					override mapColumns() {
+						return {
+							id: { column: 'id' },
+							name: { column: 'name' },
+							email: { column: 'email' },
+							profile_name: {
+								column: 'profile.name',
+								join: {
+									table: 'profiles',
+									alias: 'profile',
+									on: {
+										'profile.user_id':
+											identifier('users.id'),
+									},
 								},
 							},
-						},
-					};
-				}
+						};
+					}
+				};
 			}
 
-			const endpoint = new TestSearchEndpoint();
+			const endpoint = createTestEndpoint(TestSearchEndpoint);
 			const request = {
 				body: {
 					columns: ['name', 'email', 'profile_name'],

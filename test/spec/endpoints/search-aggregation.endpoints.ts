@@ -2,6 +2,7 @@ import { RiaoGetListEndpoint } from '../../../src/endpoints';
 import { maindb } from '../../../database/main';
 import { RiaoSearchEndpoint } from '../../../src/endpoints/search-endpoint';
 import { identifier } from '@riao/dbal/expression/identifier';
+import { RestQuery } from '../../../src/query';
 
 // Post model
 export interface Post {
@@ -28,19 +29,8 @@ export const postsRepo = maindb.getQueryRepository<Post>({
 	identifiedBy: 'id',
 });
 
-export const commentsRepo = maindb.getQueryRepository<Comment>({
-	table: 'comments',
-	identifiedBy: 'id',
-});
-
-// List endpoints
-export class ListPostsEndpoint extends RiaoGetListEndpoint<Post> {}
-
-export class ListCommentsEndpoint extends RiaoGetListEndpoint<Comment> {}
-
-// Search endpoints with column mappings for joins
-export class SearchPostsEndpoint extends RiaoSearchEndpoint<Post> {
-	override getColumnMap() {
+export class PostsRestQuery extends RestQuery<Post> {
+	override mapColumns() {
 		return {
 			id: { column: 'posts.id' },
 			user_id: { column: 'posts.user_id' },
@@ -61,8 +51,13 @@ export class SearchPostsEndpoint extends RiaoSearchEndpoint<Post> {
 	}
 }
 
-export class SearchCommentsEndpoint extends RiaoSearchEndpoint<Comment> {
-	override getColumnMap() {
+export const commentsRepo = maindb.getQueryRepository<Comment>({
+	table: 'comments',
+	identifiedBy: 'id',
+});
+
+export class CommentsRestQuery extends RestQuery<Comment> {
+	override mapColumns() {
 		return {
 			id: { column: 'comments.id' },
 			post_id: { column: 'comments.post_id' },
@@ -93,3 +88,11 @@ export class SearchCommentsEndpoint extends RiaoSearchEndpoint<Comment> {
 		};
 	}
 }
+
+// List endpoints
+export class ListPostsEndpoint extends RiaoGetListEndpoint<Post> {}
+export class ListCommentsEndpoint extends RiaoGetListEndpoint<Comment> {}
+
+// Search endpoints with column mappings for joins
+export class SearchPostsEndpoint extends RiaoSearchEndpoint<Post> {}
+export class SearchCommentsEndpoint extends RiaoSearchEndpoint<Comment> {}

@@ -8,8 +8,9 @@ These are recommended conventions for applications using `@riao/rest`.
 | --- | --- | --- | --- | --- | --- |
 | Endpoint class | PascalCase | Depends on operation | `create.ts`, `list.ts` | `CreateUserEndpoint`, `ListUsersEndpoint` | Use `Verb + Resource + Endpoint`; pluralize bulk operations such as `List` and `Search`. |
 | Router class | PascalCase | Usually plural | `router.ts` | `UsersRouter`, `BlogPostsRouter`, `MainRouter` | Use `Resource + Router`; a top-level router can be named `MainRouter`. |
+| RestQuery class | PascalCase | Usually plural | `rest-query.ts` | `UsersRestQuery`, `BlogPostsRestQuery` | Use `Resource + RestQuery`; configure it on the router to share it across retrieval endpoints. |
 | URL path | kebab-case | Usually plural | - | `/users`, `/blog-posts`, `/users/:id` | Use lowercase, leading `/`, and no trailing slash for resource paths; use `:id` for the built-in record parameter. |
-| API fields (columns) | snake_case  | As appropriate | - | `name`, `display_name`, `user_id`, `created_at` | API fields must match `getColumnMap()` keys; should match the column name |
+| API fields (columns) | snake_case | As appropriate | - | `name`, `display_name`, `user_id`, `created_at` | API fields must match `RestQuery.mapColumns()` keys; use a mapped key rather than a raw database column name. |
 | API index/barrel | lowercase | - | `index.ts` | `src/users/api/index.ts` |  |
 
 ## Example
@@ -99,6 +100,7 @@ export class DeleteUserEndpoint extends RiaoDeleteEndpoint<User> {
 import type { ApiRoute } from 'api-machine/router/base';
 import { RiaoRouter } from '@riao/rest';
 import { type User, userRepo } from '../';
+import { UsersRestQuery } from './rest-query';
 import { CreateUserEndpoint } from './create';
 import { DeleteUserEndpoint } from './delete';
 import { GetUserEndpoint } from './get-one';
@@ -109,6 +111,7 @@ import { UpdateUserEndpoint } from './update';
 export class UsersRouter extends RiaoRouter<User> {
   override repo = userRepo;
   override path = '/users';
+  override restQuery = UsersRestQuery;
 
   protected override async routes(): Promise<ApiRoute[]> {
     return [
@@ -137,18 +140,11 @@ If a parent router imports the feature's public entry point, use `import { Users
 
 Choose consistent names for public API fields and match your database schema, such as `created_at` and `user_id`.
 
-If the two differ, map explicitly rather than relying on automatic conversion. For example, a search endpoint can expose `createdAt` while selecting `users.created_at`:
-
-```ts
-protected override getColumnMap() {
-  return {
-    createdAt: { column: 'users.created_at' },
-  };
-}
-```
+If the two differ, map explicitly rather than relying on automatic conversion. For example, a shared retrieval query can expose `createdAt` while selecting `users.created_at`. See [RestQuery column mapping](../rest-query.md#column-mapping) for the mapping example and configuration.
 
 ## Related Documentation
 
 - [README](../../README.md) - installation, quick start, and endpoint overview
-- [Search Endpoint Guide](../search-endpoint.md) - search fields, column mapping, and joins
+- [RestQuery Guide](../rest-query.md) - shared retrieval configuration, column mapping, and joins
+- [Search Endpoint Guide](../search-endpoint.md) - search fields and request examples
 - [Quick-start example](../../examples/quick-start/index.ts) - endpoint and router usage in this repository

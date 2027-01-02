@@ -4,11 +4,12 @@ import {
 	ApiResponse,
 	NotFoundError,
 } from 'api-machine';
-import { RiaoEndpoint, DatabaseRecordWithId } from './base-endpoint';
+import { DatabaseRecordWithId } from './base-endpoint';
+import { RiaoQueryEndpoint } from './base-query-endpoint';
 
 export class RiaoGetOneEndpoint<
 	T extends DatabaseRecordWithId,
-> extends RiaoEndpoint<T> {
+> extends RiaoQueryEndpoint<T> {
 	override path = '/:id';
 
 	override getErrors() {
@@ -25,7 +26,23 @@ export class RiaoGetOneEndpoint<
 		next: ApiNextFunction
 	) {
 		const id = (request.params as { id: string }).id;
-		const record = await this.findOneOr404(id);
+
+		const restQueryBuilder = new this.restQueryBuilder({
+			restQuery: this.restQueryInstance,
+		});
+		await restQueryBuilder.build({
+			limit: 1,
+			offset: 0,
+		});
+
+		restQueryBuilder.appendCondition({ id });
+
+		const query = restQueryBuilder.getQuery();
+
+		const record = await this.repo.findOne(query);
+		if (!record) {
+			throw this.getErrors().not_found;
+		}
 
 		return record;
 	}

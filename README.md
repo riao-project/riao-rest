@@ -11,6 +11,7 @@ Build production-ready REST APIs in minutes with pre-configured CRUD endpoints a
 - **Self-documenting** - Automatically servers Swagger/OpenAPI docs from your code
 - **Flexible & extensible** - Override any behavior to match your requirements
 - **Error handling** - Standard REST error responses included
+- **Secure** - Configure column allow-lists, maps, joins, and base conditions for GetList, GetOne, and Search endpoints
 
 ## Installation
 
@@ -34,10 +35,18 @@ import {
     RiaoCreateEndpoint,
     RiaoGetListEndpoint, 
     RiaoGetOneEndpoint,
+    RiaoSearchEndpoint,
     RiaoUpdateEndpoint,
-    RiaoDeleteEndpoint
-} from 'riao-rest';
-import { ObjectValSan, LengthValidator } from 'valsan';
+    RiaoDeleteEndpoint,
+    RestQuery
+} from '@riao/rest';
+import {
+    ComposedValSan,
+    EmailValidator,
+    LengthValidator,
+    ObjectValSan,
+    TrimSanitizer
+} from 'valsan';
 
 import { maindb } from '../database/main';
 
@@ -67,6 +76,20 @@ const userValidators = {
     ])
 };
 
+class UsersRestQuery extends RestQuery<User> {
+  override mapColumns() {
+    return {
+      id: { column: 'users.id' },
+      name: { column: 'users.name' },
+      email: { column: 'users.email' },
+    };
+  }
+
+  override async baseWhere() {
+    return { deactivted_at: null };
+  }
+}
+
 // Create endpoints by extending base classes
 class CreateUserEndpoint extends RiaoCreateEndpoint<User> {
   override body = new ObjectValSan({
@@ -84,6 +107,7 @@ class CreateUserEndpoint extends RiaoCreateEndpoint<User> {
 }
 
 class ListUsersEndpoint extends RiaoGetListEndpoint<User> {}
+class SearchUsersEndpoint extends RiaoSearchEndpoint<User> {}
 
 class GetUserEndpoint extends RiaoGetOneEndpoint<User> {
   override params = new ObjectValSan({
@@ -102,8 +126,8 @@ class UpdateUserEndpoint extends RiaoUpdateEndpoint<User> {
 
   override body = new ObjectValSan({
     schema: {
-      name: userValidation.name.copy({ isOptional: true }),
-      email: userValidation.email.copy({ isOptional: true })
+      name: userValidators.name.copy({ isOptional: true }),
+      email: userValidators.email.copy({ isOptional: true })
     }
   });
 }
@@ -118,14 +142,16 @@ class DeleteUserEndpoint extends RiaoDeleteEndpoint<User> {
 
 // Set up the router
 class UsersRouter extends RiaoRouter<User> {
-  override repo = yourDatabaseRepository;
+  override repo = userRepo;
   override path = '/users';
+  override restQuery = UsersRestQuery;
 
   protected override async routes() {
     return [
       CreateUserEndpoint,
       GetUserEndpoint,
       ListUsersEndpoint,
+      SearchUsersEndpoint,
       UpdateUserEndpoint,
       DeleteUserEndpoint,
     ];
@@ -143,6 +169,7 @@ This creates a fully functional REST API with the following endpoints:
 - `POST /users` - Create a user
 - `GET /users` - List all users
 - `GET /users/:id` - Get a specific user
+- `POST /users/search` - Search users
 - `PATCH /users/:id` - Update a user
 - `DELETE /users/:id` - Delete a user
 
@@ -165,7 +192,7 @@ class CreateEndpoint extends RiaoCreateEndpoint<YourModel> {
 
 ### RiaoGetListEndpoint
 
-Retrieves records from the database with pagination & sorting.
+Retrieves records from the database with pagination & sorting. It uses the router's `RestQuery` column map for default selection and `orderBy`.
 
 ```typescript
 class ListEndpoint extends RiaoGetListEndpoint<YourModel> {}
@@ -181,7 +208,7 @@ The search endpoint supports:
 - **Flexible column selection** with security through column mapping
 - **Sorting and pagination** for large result sets
 
-For detailed documentation on all query capabilities, see the [Search Endpoint Guide](docs/search-endpoint.md).
+For search request parameters and examples, see the [Search Endpoint Guide](docs/search-endpoint.md). For shared configuration, see the [RestQuery Guide](docs/rest-query.md).
 
 ```typescript
 class SearchEndpoint extends RiaoSearchEndpoint<YourModel> {
@@ -206,20 +233,14 @@ class SearchEndpoint extends RiaoSearchEndpoint<YourModel> {
       ]),
     },
   });
-
-  protected override getColumnMap() {
-    return {
-      id: { column: 'users.id' },
-      name: { column: 'users.name' },
-      email: { column: 'users.email' },
-    };
-  }
 }
 ```
 
+Configure `restQuery` on the router, as in the Quick Start, or on an individual endpoint to override it. Search accepts client-provided `columns`, `where`, `groupBy`, `order`, and aggregate columns.
+
 ### RiaoGetOneEndpoint
 
-Retrieves a single record by ID with automatic 404 handling.
+Retrieves a single record by ID with automatic 404 handling. It uses the same router `RestQuery` for its default projection and base conditions.
 
 ```typescript
 class GetEndpoint extends RiaoGetOneEndpoint<YourModel> {
@@ -250,12 +271,13 @@ class DeleteEndpoint extends RiaoDeleteEndpoint<YourModel> {
 
 ## RiaoRouter
 
-The router manages your endpoints and injects the database repository.
+The router manages your endpoints and injects the database repository. It can also provide a shared retrieval query to its retrieval endpoints and nested routers.
 
 ```typescript
 class YourRouter extends RiaoRouter<YourModel> {
   override repo = yourRepository;
   override path = '/your-path';
+  override restQuery = YourRestQuery;
 
   protected override async routes() {
     return [
@@ -264,6 +286,12 @@ class YourRouter extends RiaoRouter<YourModel> {
   }
 }
 ```
+
+## RestQuery
+
+`RestQuery` defines the public allow-list shared by GetList, GetOne, and Search; without configuration, only `id` is exposed. Configure it on a router, or override it on an individual endpoint.
+
+See the [RestQuery Guide](docs/rest-query.md) for configuration, mapping, joins, defaults, and endpoint behavior. For breaking changes, see the [Migration Guide](MIGRATION.md).
 
 ## Customization
 
@@ -297,6 +325,9 @@ class CustomCreateEndpoint extends RiaoCreateEndpoint<User> {
 
 ## Documentation
 
+- [RestQuery Guide](docs/rest-query.md) - shared retrieval configuration
+- [Search Endpoint Guide](docs/search-endpoint.md) - search request parameters and examples
+- [Migration Guide](MIGRATION.md) - breaking changes and migration steps
 - [Naming conventions](docs/guides/naming-conventions.md) - recommended names for consumer applications
 
 ## Contributing & Development

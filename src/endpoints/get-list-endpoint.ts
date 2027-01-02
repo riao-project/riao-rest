@@ -1,5 +1,5 @@
 import { ApiNextFunction, ApiRequest, ApiResponse } from 'api-machine';
-import { RiaoEndpoint, DatabaseRecordWithId } from './base-endpoint';
+import { DatabaseRecordWithId } from './base-endpoint';
 import {
 	ComposedValSan,
 	LengthValidator,
@@ -11,7 +11,7 @@ import {
 } from 'valsan';
 
 import { EnumValidator } from 'valsan/primitives/utility';
-import { SelectQuery } from '@riao/dbal';
+import { RiaoQueryEndpoint } from './base-query-endpoint';
 
 export const listValidators = {
 	limit: new ComposedValSan(
@@ -28,7 +28,7 @@ export const listValidators = {
 	orderBy: new ComposedValSan(
 		[
 			new LengthValidator({ minLength: 1, maxLength: 255 }),
-			new PatternValidator({ pattern: /^[a-zA-Z0-9_]+$/ }),
+			new PatternValidator({ pattern: /^[a-zA-Z0-9_.]+$/ }),
 		],
 		{ isOptional: true }
 	),
@@ -44,7 +44,7 @@ export const listValidators = {
 
 export class RiaoGetListEndpoint<
 	T extends DatabaseRecordWithId,
-> extends RiaoEndpoint<T> {
+> extends RiaoQueryEndpoint<T> {
 	override path = '/';
 
 	override queryExample = {
@@ -75,21 +75,24 @@ export class RiaoGetListEndpoint<
 		const offset = request.query['offset'] as number | undefined;
 		const orderBy = request.query['orderBy'] as keyof T | undefined;
 		const orderDirection = request.query['orderDirection'] as
-			| 'ASC'
-			| 'DESC'
-			| undefined;
+			'ASC' | 'DESC' | undefined;
 
-		const query: SelectQuery<T> = {
-			limit: limit || 1000,
-			offset: offset || 0,
-		};
+		const restQueryBuilder = new this.restQueryBuilder({
+			restQuery: this.restQueryInstance,
+		});
 
-		if (orderBy !== undefined && orderDirection !== undefined) {
-			query.orderBy = { [orderBy]: orderDirection } as Partial<
-				Record<keyof T, 'ASC' | 'DESC'>
-			>;
-		}
+		const order =
+			orderBy !== undefined
+				? { [String(orderBy)]: orderDirection }
+				: undefined;
 
+		await restQueryBuilder.build({
+			limit,
+			offset,
+			order,
+		});
+
+		const query = restQueryBuilder.getQuery();
 		const records = await this.repo.find(query);
 
 		return records;
