@@ -1,6 +1,6 @@
 # Search Endpoint Guide
 
-The `RiaoSearchEndpoint` provides powerful query capabilities for searching, filtering, and aggregating data from your database. It supports advanced features like column selection, conditional filtering, aggregations, and sorting.
+The `RiaoSearchEndpoint` provides powerful query capabilities for searching, filtering, and aggregating data. It supports column selection, conditional filtering, aggregations, and sorting. Retrieval configuration is covered in the [RestQuery Guide](rest-query.md).
 
 ## Table of Contents
 
@@ -12,35 +12,25 @@ The `RiaoSearchEndpoint` provides powerful query capabilities for searching, fil
 - [Group By Parameter](#group-by-parameter)
 - [Ordering Parameter](#ordering-parameter)
 - [Pagination](#pagination)
-- [Column Mapping](#column-mapping)
-  - [Basic Mapping](#basic-mapping)
-  - [With Table Joins](#with-table-joins)
-  - [With Multiple Table Joins (Array Joins)](#with-multiple-table-joins-array-joins)
+- [Joined-field example](#joined-field-example)
 - [Response Format](#response-format)
 - [Complete Examples](#complete-examples)
 
 ## Basic Setup
 
-To create a search endpoint for your model, extend `RiaoSearchEndpoint`:
+Extend `RiaoSearchEndpoint` and register it on a router. Configure a shared `RestQuery` on the router to expose fields; without configuration, only `id` is available. See the [RestQuery Guide](rest-query.md#setup-and-inheritance) for router configuration and endpoint overrides.
 
 ```typescript
 import { RiaoSearchEndpoint } from '@riao/rest';
 
-class UserSearchEndpoint extends RiaoSearchEndpoint<User> {
-	protected override getColumnMap() {
-		return {
-			id: { column: 'users.id' },
-			name: { column: 'users.name' },
-			email: { column: 'users.email' },
-			createdAt: { column: 'users.created_at' },
-		};
-	}
-}
+class UserSearchEndpoint extends RiaoSearchEndpoint<User> {}
 ```
+
+Search takes `POST /search` relative to its router path. Client-supplied column names must be mapped keys in `columns`, `where`, `groupBy`, `order`, and aggregates. See [column mapping](rest-query.md#column-mapping) for the shared allow-list and join configuration.
 
 ## Request Body
 
-The search endpoint accepts POST requests with the following structure:
+The search endpoint accepts POST requests. For example, to select and filter individual records:
 
 ```json
 {
@@ -52,14 +42,6 @@ The search endpoint accepts POST requests with the following structure:
 			"value": "%@example.com"
 		}
 	],
-	"aggregates": [
-		{
-			"column": "id",
-			"function": "count",
-			"alias": "total_users"
-		}
-	],
-	"groupBy": ["email"],
 	"order": {
 		"name": "ASC",
 		"email": "DESC"
@@ -69,7 +51,25 @@ The search endpoint accepts POST requests with the following structure:
 }
 ```
 
-All parameters are optional. If not provided, defaults will be applied.
+To aggregate instead, select grouped fields and provide `groupBy` together with `aggregates`:
+
+```json
+{
+	"columns": ["email"],
+	"groupBy": ["email"],
+	"aggregates": [
+		{
+			"column": "id",
+			"function": "count",
+			"alias": "total_users"
+		}
+	],
+	"order": { "email": "DESC" },
+	"limit": 50
+}
+```
+
+All parameters are optional. If not provided, defaults will be applied. The examples assume the corresponding fields are mapped in your `RestQuery`.
 
 ## Columns Parameter
 
@@ -77,7 +77,7 @@ The `columns` parameter specifies which columns to retrieve in the response.
 
 **Type:** `string[]`	
 **Optional:** Yes	
-**Default:** All columns if not specified with aggregates, otherwise only aggregated columns
+**Default:** All mapped columns without joins when no grouping is requested; grouping keys and aggregates when grouping is requested.
 
 ### Example
 
@@ -87,7 +87,7 @@ The `columns` parameter specifies which columns to retrieve in the response.
 }
 ```
 
-This returns only the specified columns for each record. Columns must be defined in your endpoint's `getColumnMap()`.
+This returns only the specified columns for each record. Columns must be keys in the effective `RestQuery.mapColumns()`. Filtering and sorting by a mapped field do not implicitly select it.
 
 ## Where Parameter
 
@@ -98,9 +98,9 @@ The `where` parameter defines filter conditions to retrieve records matching spe
 Each condition has:
 - `column` (string, required): Column name from your column map
 - `operator` (string, required): One of `=`, `<`, `<=`, `>`, `>=`, `LIKE`, `INARRAY`, `BETWEEN`
-- `value` (string|number|boolean|null, required): The value to compare
-- `minValue` (string|number, optional): For `BETWEEN` operator, minimum value
-- `maxValue` (string|number, optional): For `BETWEEN` operator, maximum value
+- `value` (string|number|boolean|null): The value to compare; not used by `BETWEEN`
+- `minValue` (string|number): Required for `BETWEEN`, minimum value
+- `maxValue` (string|number): Required for `BETWEEN`, maximum value
 
 ### Supported Operators
 
@@ -222,7 +222,7 @@ Each aggregate has:
 ### Supported Functions
 
 #### Count (`count`)
-Count the number of records or non-null values.
+Count the number of records. The current implementation uses `COUNT(*)`; it does not count only non-null values for the specified column.
 
 ```json
 {
@@ -322,10 +322,10 @@ Response:
 The `groupBy` parameter groups results by one or more columns.
 
 **Type:** `string[]`	
-**Required:** Yes, when using aggregates	
+**Required:** Yes, when using aggregates
 **Default:** None
 
-When grouping, you typically want to include the groupBy columns in your results along with aggregates:
+When grouping, you typically want to include the groupBy columns in your results along with aggregates. With no explicit `columns`, grouping keys and aggregates are selected automatically. With explicit `columns`, only those columns and aggregates are selected; grouping keys are not automatically added.
 
 ```json
 {
@@ -341,7 +341,7 @@ When grouping, you typically want to include the groupBy columns in your results
 }
 ```
 
-**Note:** All aggregates require a groupBy clause. Without grouping, aggregation results would be ambiguous.
+**Note:** Nonempty `aggregates` and `groupBy` must be supplied together. Empty arrays are treated as omitted; both empty means no grouping or aggregation.
 
 ## Ordering Parameter
 
@@ -396,154 +396,9 @@ Get records 26-50 (second page with 25 items per page).
 
 **Best Practice:** Always use reasonable limits to avoid overloading the server. Typical values are 10-100 per page.
 
-## Column Mapping
+## Joined-field example
 
-Column mapping is essential for security and flexibility. It prevents users from accessing arbitrary database columns and allows you to map user-facing names to actual database column names.
-
-### Basic Mapping
-
-```typescript
-class UserSearchEndpoint extends RiaoSearchEndpoint<User> {
-	protected override getColumnMap() {
-		return {
-			id: { column: 'users.id' },
-			name: { column: 'users.name' },
-			email: { column: 'users.email' },
-			createdAt: { column: 'users.created_at' }, // Map API name to DB column
-		};
-	}
-}
-```
-
-Users can only query columns listed in the column map.
-
-### With Table Joins
-
-For querying data across related tables:
-
-```typescript
-import { Join, identifier } from '@riao/dbal';
-
-class OrderSearchEndpoint extends RiaoSearchEndpoint<Order> {
-	protected override getColumnMap() {
-		return {
-			id: { column: 'orders.id' },
-			status: { column: 'orders.status' },
-			total: { column: 'orders.total' },
-			// Access customer data through join
-			customerName: {
-				column: 'customers.name',
-				join: {
-					table: 'customers',
-					joinType: 'INNER',
-					on: {
-						'orders.customer_id': identifier('customers.id')
-					}
-				}
-			},
-			customerEmail: {
-				column: 'customers.email',
-				join: {
-					table: 'customers',
-					joinType: 'INNER',
-					on: {
-						'orders.customer_id': identifier('customers.id')
-					}
-				}
-			},
-		};
-	}
-}
-```
-
-### With Multiple Table Joins (Array Joins)
-
-For querying data through multiple related tables, you can specify an array of joins. This allows you to traverse multiple relationships in a single column definition.
-
-#### Single Join in Array
-
-```typescript
-class CommentSearchEndpoint extends RiaoSearchEndpoint<Comment> {
-	protected override getColumnMap() {
-		return {
-			id: { column: 'comments.id' },
-			content: { column: 'comments.content' },
-			// Access post title through join array
-			postTitle: {
-				column: 'posts.title',
-				join: [
-					{
-						table: 'posts',
-						joinType: 'INNER',
-						on: {
-							'comments.post_id': identifier('posts.id')
-						}
-					}
-				]
-			},
-		};
-	}
-}
-```
-
-#### Multiple Joins in Array (Traversing Multiple Tables)
-
-For complex relationships across multiple tables, pass an array of joins. They will be executed in order:
-
-```typescript
-class CommentSearchEndpoint extends RiaoSearchEndpoint<Comment> {
-	protected override getColumnMap() {
-		return {
-			id: { column: 'comments.id' },
-			content: { column: 'comments.content' },
-			// Traverse: comments -> posts -> users (get post author email)
-			postAuthorEmail: {
-				column: 'users.email',
-				join: [
-					{
-						table: 'posts',
-						alias: 'posts',
-						joinType: 'INNER',
-						on: {
-							'comments.post_id': identifier('posts.id')
-						}
-					},
-					{
-						table: 'users',
-						alias: 'post_authors',
-						joinType: 'INNER',
-						on: {
-							'posts.user_id': identifier('post_authors.id')
-						}
-					}
-				]
-			},
-			// Traverse: comments -> users (get comment author email)
-			commentAuthorEmail: {
-				column: 'users.email',
-				join: [
-					{
-						table: 'users',
-						alias: 'comment_authors',
-						joinType: 'INNER',
-						on: {
-							'comments.user_id': identifier('comment_authors.id')
-						}
-					}
-				]
-			},
-		};
-	}
-}
-```
-
-**Key Points:**
-- Joins are executed in the order specified in the array
-- Use `alias` to distinguish joins to the same table with different purposes
-- All joins are automatically deduplicated by alias/table name
-- Mixing single joins and array joins works seamlessly
-
-#### Query Example with Array Joins
+With a router query that maps `postAuthorEmail` and `commentAuthorEmail` through joins, Search can select and filter by those public keys:
 
 ```json
 {
@@ -560,12 +415,7 @@ class CommentSearchEndpoint extends RiaoSearchEndpoint<Comment> {
 }
 ```
 
-This query:
-1. Joins comments to posts based on `comments.post_id`
-2. Joins posts to users (as post_authors) based on `posts.user_id`
-3. Joins comments to users (as comment_authors) based on `comments.user_id`
-4. Filters to only posts by "author@example.com"
-5. Returns the requested columns sorted by ID
+See [joins in the RestQuery Guide](rest-query.md#joins) for the map and join definitions behind this example.
 
 ## Response Format
 
@@ -586,7 +436,7 @@ All search endpoint responses follow this format:
 
 **Fields:**
 - `records` (array): Array of matching records with requested columns
-- `count` (number): Total count of matching records (before limit is applied)
+- `count` (number): Total matching records before pagination; when grouping is requested, the number of distinct groups instead.
 
 ## Complete Examples
 
@@ -782,19 +632,10 @@ The search endpoint validates input and returns appropriate errors:
 
 ## Best Practices
 
-1. **Always define column maps** - This is critical for security and prevents users from accessing unintended columns
-2. **Use fully-qualified column names in maps** - Map to `table.column` format to avoid ambiguity, especially when joins are involved:
-	 ```typescript
-	 override getColumnMap() {
-		return {
-				id: { column: 'users.id' },
-				name: { column: 'users.name' },
-		};
-	 }
-	 ```
-3. **Use reasonable limits** - Default is 1000, but consider 10-100 for API responses
-4. **Validate client input** - The endpoint validates, but handle errors gracefully in client code
-5. **Index columns used in where clauses** - This improves query performance significantly
-6. **Be careful with large aggregations** - COUNT(*) on very large tables can be slow
-7. **Use pagination** - Always combine with limit/offset to handle large result sets
-8. **Group before aggregating** - Remember that aggregates require groupBy clauses
+1. **Define a shared column map** - See [RestQuery mapping](rest-query.md#column-mapping); the default exposes only `id`.
+2. **Use reasonable limits** - Default is 1000, but consider 10-100 for API responses.
+3. **Handle validation errors** - The endpoint validates input; handle errors gracefully in client code.
+4. **Index columns used in where clauses** - This improves query performance significantly.
+5. **Be careful with large aggregations** - COUNT(*) on very large tables can be slow.
+6. **Use pagination** - Combine with limit/offset to handle large result sets.
+7. **Group before aggregating** - Aggregates require nonempty `groupBy`.
